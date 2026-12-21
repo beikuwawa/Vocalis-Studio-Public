@@ -1,0 +1,139 @@
+{
+  "name": "trainflow-light",
+  "label": "Trainflow Light",
+  "based_on": "white surfaces + burnt orange accent; flat cards, segmented progress",
+  "personality": "Clean white workspace with a single orange action colour. Ordered pipeline first, operational detail second.",
+  "palette": {
+    "bg": "#f6f7f9",
+    "surface": "#ffffff",
+    "surface_alt": "#f4f5f7",
+    "elevated": "#ffffff",
+    "border": "#e7e9ed",
+    "border_strong": "#d4d8df",
+    "text": "#1f2329",
+    "text_secondary": "#646b76",
+    "text_disabled": "#a4aab4",
+    "primary": "#E77926",
+    "primary_hover": "#D66C20",
+    "primary_pressed": "#C7651E",
+    "on_primary": "#161821",
+    "accent": "#C7651E",
+    "success": "#1a8047",
+    "warning": "#a86400",
+    "error": "#c63c3c",
+    "info": "#176f9e",
+    "selection": "#FFF3E8",
+    "hover": "rgba(231,121,38,0.06)",
+    "pressed": "rgba(231,121,38,0.14)",
+    "scrollbar": "#d4d8df",
+    "scrollbar_hover": "#a4aab4",
+    "focus_ring": "#E77926",
+    "accent_gradient": [
+      "#E77926",
+      "#E77926"
+    ],
+    "glow": "#E77926",
+    "chart": [
+      "#E77926",
+      "#176f9e",
+      "#1a8047",
+      "#a86400",
+      "#c63c3c"
+    ],
+    "accent_tint": "#FFF3E8",
+    "accent_tint_strong": "#F1A364",
+    "stage_selected": "#F2C9A6",
+    "stage_chip": "#F8E1CD",
+    "primary_warm": "#F5D39A",
+    "primary_warm_hover": "#EFC987",
+    "primary_warm_pressed": "#E3B66E",
+    "primary_warm_border": "#E4BC7C",
+    "primary_warm_text": "#161821",
+    "warning_badge_bg": "#F9E8DD",
+    "warning_badge_text": "#A04A16",
+    "failure": "#B4514A",
+    "failure_tint": "#FBEDEA",
+    "failure_border": "#E3BDB7"
+  },
+  "radius": {
+    "sm": 4,
+    "md": 8,
+    "lg": 12,
+    "pill": 999
+  },
+  "space": {
+    "xs": 4,
+    "sm": 8,
+    "md": 12,
+    "lg": 16,
+    "xl": 24,
+    "xxl": 32
+  },
+  "type": {
+    "family": "Segoe UI, Microsoft YaHei UI",
+    "family_mono": "Cascadia Mono, Consolas",
+    "sizes": {
+      "micro": 11,
+      "caption": 12,
+      "body": 14,
+      "subtitle": 16,
+      "title": 20,
+      "display": 28
+    },
+    "weights": {
+      "regular": 400,
+      "semibold": 600,
+      "bold": 700
+    },
+    "line_height": {
+      "heading": 1.25,
+      "body": 1.45
+    },
+    "tracking": {
+      "micro": 0.4,
+      "caption": 0.3,
+      "body": 0.1,
+      "subtitle": 0.2,
+      "title": 0.3,
+      "display": 0.6
+    }
+  },
+  "control": {
+    "height": 34,
+    "height_sm": 28,
+    "height_lg": 42,
+    "padding_h": 12,
+    "row": 32,
+    "icon": 16,
+    "focus_ring": 2
+  },
+  "window": {
+    "titlebar": 40,
+    "sidebar": 232,
+    "sidebar_collapsed": 76,
+    "radius": 12,
+    "shadow_blur": 26
+  },
+  "motion": {
+    "fast": 120,
+    "base": 170,
+    "slow": 280,
+    "drawer": 220,
+    "easing": "OutCubic"
+  },
+  "style": {
+    "shell": "tabs",
+    "card": "flat",
+    "option": "block",
+    "transition": "wipe",
+    "uppercase": false,
+    "glow": false,
+    "section_tracking": 1.0,
+    "spring_period": 0.3,
+    "layout": "split",
+    "form": "rows",
+    "hover_lift": true,
+    "live_spectrum": false,
+    "progress": "segments"
+  }
+}

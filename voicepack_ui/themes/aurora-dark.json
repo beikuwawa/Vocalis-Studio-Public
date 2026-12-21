@@ -1,0 +1,157 @@
+{
+  "name": "aurora-dark",
+  "label": "Aurora Dark",
+  "based_on": "original; vivid gradient surfaces for showcase / hero layouts",
+  "personality": "Near-black canvas, violet→cyan accent gradient, glassy cards. Maximum visual impact; use for demos, launch screens, and control rooms.",
+  "palette": {
+    "bg": "#0b0d12",
+    "surface": "#141821",
+    "surface_alt": "#10141b",
+    "elevated": "#1a1f2b",
+    "border": "#232a38",
+    "border_strong": "#333d4f",
+    "text": "#f2f5fa",
+    "text_secondary": "#98a3b8",
+    "text_disabled": "#556074",
+    "primary": "#8b5cf6",
+    "primary_hover": "#9d75ff",
+    "primary_pressed": "#7448e0",
+    "on_primary": "#14061f",
+    "accent": "#22d3ee",
+    "success": "#34d399",
+    "warning": "#fbbf24",
+    "error": "#fb7185",
+    "info": "#38bdf8",
+    "selection": "#26314a",
+    "hover": "rgba(255,255,255,0.06)",
+    "pressed": "rgba(255,255,255,0.12)",
+    "scrollbar": "#2c3546",
+    "scrollbar_hover": "#4a5568",
+    "focus_ring": "#8b5cf6",
+    "accent_gradient": [
+      "#8b5cf6",
+      "#22d3ee"
+    ],
+    "glow": "#8b5cf6",
+    "chart": [
+      "#8b5cf6",
+      "#22d3ee",
+      "#34d399",
+      "#fbbf24",
+      "#fb7185"
+    ],
+    "glass": {
+      "enabled": true,
+      "chrome": [
+        20,
+        23,
+        32,
+        230
+      ],
+      "panel": [
+        17,
+        20,
+        27,
+        220
+      ],
+      "card": [
+        26,
+        31,
+        43,
+        235
+      ],
+      "control": [
+        30,
+        36,
+        50,
+        245
+      ],
+      "border": "#333d4f",
+      "border_strong": "#4b566d",
+      "highlight": [
+        255,
+        255,
+        255,
+        28
+      ]
+    }
+  },
+  "radius": {
+    "sm": 6,
+    "md": 10,
+    "lg": 18,
+    "pill": 999
+  },
+  "space": {
+    "xs": 4,
+    "sm": 8,
+    "md": 14,
+    "lg": 20,
+    "xl": 28,
+    "xxl": 40
+  },
+  "type": {
+    "family": "Segoe UI Variable Text, Segoe UI",
+    "family_mono": "Cascadia Mono, Consolas",
+    "sizes": {
+      "micro": 11,
+      "caption": 12,
+      "body": 14,
+      "subtitle": 17,
+      "title": 22,
+      "display": 34
+    },
+    "weights": {
+      "regular": 400,
+      "semibold": 600,
+      "bold": 700
+    },
+    "line_height": 1.5,
+    "tracking": {
+      "micro": 0.8,
+      "caption": 0.5,
+      "body": 0.1,
+      "subtitle": 0.5,
+      "title": 0.9,
+      "display": 1.6
+    }
+  },
+  "control": {
+    "height": 36,
+    "height_sm": 30,
+    "height_lg": 44,
+    "padding_h": 14,
+    "row": 32,
+    "icon": 18,
+    "focus_ring": 2
+  },
+  "window": {
+    "titlebar": 44,
+    "sidebar": 252,
+    "sidebar_collapsed": 76,
+    "radius": 14,
+    "shadow_blur": 40
+  },
+  "motion": {
+    "fast": 160,
+    "base": 260,
+    "slow": 360,
+    "drawer": 300,
+    "easing": "OutCubic"
+  },
+  "style": {
+    "shell": "tabs",
+    "card": "glass",
+    "option": "pill",
+    "transition": "zoom",
+    "uppercase": false,
+    "glow": true,
+    "section_tracking": 1.8,
+    "spring_period": 0.36,
+    "layout": "hero",
+    "form": "rows",
+    "hover_lift": true,
+    "live_spectrum": true,
+    "progress": "bar"
+  }
+}

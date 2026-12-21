@@ -1,0 +1,140 @@
+{
+  "name": "arctic-nord",
+  "label": "Arctic Nord",
+  "based_on": "style catalog (original token pack)",
+  "personality": "Cool blue-grey daylight, hairline rules, calm navy accent. Quiet, dense, information-first.",
+  "palette": {
+    "bg": "#eceff4",
+    "surface": "#ffffff",
+    "surface_alt": "#e5e9f0",
+    "elevated": "#ffffff",
+    "border": "#d8dee9",
+    "border_strong": "#b8c2d4",
+    "text": "#2e3440",
+    "text_secondary": "#4c566a",
+    "text_disabled": "#8f9aab",
+    "primary": "#5e81ac",
+    "primary_hover": "#7393ba",
+    "primary_pressed": "#4c6b92",
+    "on_primary": "#06101a",
+    "accent": "#88c0d0",
+    "success": "#5c8a5c",
+    "warning": "#b58a2b",
+    "error": "#bf616a",
+    "info": "#4a7fa5",
+    "selection": "#dbe4f0",
+    "hover": "rgba(46,52,64,0.05)",
+    "pressed": "rgba(46,52,64,0.10)",
+    "scrollbar": "#c4cddb",
+    "scrollbar_hover": "#8f9aab",
+    "focus_ring": "#5e81ac",
+    "chart": [
+      "#5e81ac",
+      "#88c0d0",
+      "#5c8a5c",
+      "#b58a2b",
+      "#bf616a"
+    ]
+  },
+  "style": {
+    "shell": "top",
+    "card": "panel",
+    "option": "underline",
+    "transition": "fade",
+    "uppercase": false,
+    "glow": false,
+    "section_tracking": 1.2,
+    "spring_period": 0.28,
+    "layout": "split",
+    "form": "stacked",
+    "hover_lift": true,
+    "live_spectrum": false,
+    "progress": "ticks"
+  },
+  "radius": {
+    "sm": 4,
+    "md": 6,
+    "lg": 10,
+    "pill": 999
+  },
+  "space": {
+    "xs": 4,
+    "sm": 8,
+    "md": 12,
+    "lg": 18,
+    "xl": 24,
+    "xxl": 32
+  },
+  "type": {
+    "family": "Segoe UI Variable Text, Microsoft YaHei UI",
+    "family_mono": "Cascadia Mono, Consolas",
+    "sizes": {
+      "micro": 11,
+      "caption": 12,
+      "body": 14,
+      "subtitle": 16,
+      "title": 21,
+      "display": 30
+    },
+    "weights": {
+      "regular": 400,
+      "semibold": 600,
+      "bold": 700
+    },
+    "tracking": {
+      "micro": 0.6,
+      "caption": 0.4,
+      "body": 0.1,
+      "subtitle": 0.2,
+      "title": 0.2,
+      "display": 0.4
+    },
+    "line_height": {
+      "heading": 1.25,
+      "body": 1.45
+    }
+  },
+  "control": {
+    "height": 32,
+    "height_sm": 27,
+    "height_lg": 38,
+    "padding_h": 12,
+    "row": 32,
+    "icon": 16,
+    "focus_ring": 2
+  },
+  "window": {
+    "titlebar": 40,
+    "sidebar": 236,
+    "sidebar_collapsed": 76,
+    "radius": 8,
+    "shadow_blur": 14
+  },
+  "motion": {
+    "fast": 120,
+    "base": 170,
+    "slow": 260,
+    "drawer": 200,
+    "easing": "OutCubic"
+  },
+  "backdrop": {
+    "base": "#eceff4",
+    "noise": 4,
+    "washes": [
+      [
+        "#d8e4f2",
+        140,
+        0.15,
+        0.0,
+        0.6
+      ],
+      [
+        "#ffffff",
+        160,
+        0.85,
+        0.25,
+        0.5
+      ]
+    ]
+  }
+}

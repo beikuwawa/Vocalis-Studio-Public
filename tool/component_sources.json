@@ -1,0 +1,136 @@
+{
+  "schema_version": 1,
+  "purpose": "Public source references only; not an installed-component manifest",
+  "components": [
+    {
+      "name": "legacy-gsv",
+      "relative_directory": "gsv",
+      "distribution_label": "GPT-SoVITS-v2pro-20250604-nvidia50",
+      "upstream": "https://github.com/RVC-Boss/GPT-SoVITS",
+      "commit": null,
+      "source_baseline": "../voicepack_backend/source_baseline.json",
+      "python": "3.9.13",
+      "archive_repository": "https://huggingface.co/lj1995/GPT-SoVITS-windows-package",
+      "archive_revision": "ce364fafbe9aa5063b2b7a54618f5a33584ee6f0",
+      "archive_filename": "GPT-SoVITS-v2pro-20250604-nvidia50.7z",
+      "archive_size": 8835144925,
+      "archive_sha256": "97b4edcd451c42357db7e26e6c1c877ca5d85144fe97beaff6d7005d35bee008",
+      "note": "Two separately audited immutable 187-file source identities: pinned public archive and original installed bundle; select by recorded source fingerprint and verify every source file. Unknown or mixed trees are rejected. Redistribution terms require publisher verification.",
+      "compatible_original_source_baseline": "../voicepack_backend/source_baseline_legacy_original.json",
+      "core_baselines": [
+        "../voicepack_backend/source_baseline_core_legacy.json",
+        "../voicepack_backend/source_baseline_core_legacy_original.json"
+      ]
+    },
+    {
+      "name": "gui-python-bootstrap",
+      "relative_directory": "python-gui",
+      "distribution": "Official Python 3.11.5 x64 full ZIP (not embeddable)",
+      "upstream": "https://www.python.org/ftp/python/3.11.5/python-3.11.5-amd64.zip",
+      "metadata": "https://www.python.org/ftp/python/3.11.5/windows-3.11.5.json",
+      "archive_size": 32674596,
+      "archive_sha256": "fd28f0f0f11bfef5fe01d9d3e688cbf4a9189e0b0cfc41490afef66e74227c2b",
+      "note": "Only bootstrapped if compatible Python 3.11 x64 is unavailable; project-local, without global registration."
+    },
+    {
+      "name": "portable-install-extractor",
+      "relative_directory": "7zip",
+      "distribution": "7-Zip 25.01 extra x64/7za",
+      "upstream": "https://github.com/ip7z/7zip/releases/tag/25.01",
+      "bootstrap_7zr_sha256": "27cbe3d5804ad09e90bbcaa916da0d5c3b0be9462d0e0fb6cb54be5ed9030875",
+      "archive_sha256": "cd3cf38085c2cc6839cf72716dafb3175ae425f4fd34faafc6c0b64d618d307f",
+      "x64_7za_sha256": "574bb90d17732f3cc4145fd4ba12d8f29b9d63400881c0e6fe3110c88b0485de"
+    },
+    {
+      "name": "official-v5",
+      "relative_directory": "gsv/bundles/official-v5-a3035089",
+      "upstream": "https://github.com/RVC-Boss/GPT-SoVITS",
+      "commit": "a3035089c65ca63eb7777a4b0dafd198ebe36cda",
+      "source_baseline": "../voicepack_backend/source_baseline_v5.json",
+      "python": "3.12.10",
+      "python_archive_url": "https://www.python.org/ftp/python/3.12.10/python-3.12.10-embed-amd64.zip",
+      "python_archive_size": 11133606,
+      "python_archive_sha256": "4acbed6dd1c744b0376e3b1cf57ce906f9dc9e95e68824584c8099a63025a3c3",
+      "python_checksum_source": "https://www.python.org/ftp/python/3.12.10/python-3.12.10-embed-amd64.zip.spdx.json",
+      "model_repository": "https://huggingface.co/lj1995/GPT-SoVITS",
+      "model_revision": "8f8857563c040d542de108a2c18b0425abd6c9c5",
+      "model_subdirectory": "gsv-v5-pretrained",
+      "core_baseline": "../voicepack_backend/source_baseline_core_v5.json"
+    },
+    {
+      "name": "faster-whisper-large-v3",
+      "relative_directory": "gsv/tools/asr/models/faster-whisper-large-v3",
+      "repository": "https://huggingface.co/Systran/faster-whisper-large-v3",
+      "revision": "edaa852ec7e145841d8ffdb056a99866b5f0a478",
+      "model_sha256": "69f74147e3334731bc3a76048724833325d2ec74642fb52620eda87352e3d4f1"
+    },
+    {
+      "name": "export-ffmpeg",
+      "relative_directory": "ffmpeg",
+      "distribution": "Gyan FFmpeg 9.0.2 Essentials",
+      "upstream": "https://www.gyan.dev/ffmpeg/builds/",
+      "archive_sha256": "60f467265b1e312373dbcd92200c2618a74850f98d3d078e94296bb3fa2047ba",
+      "license_files": [
+        "licenses/ffmpeg/LICENSE.txt",
+        "licenses/ffmpeg/README.txt"
+      ]
+    },
+    {
+      "name": "7zip",
+      "relative_directory": "7zip",
+      "upstream": "https://github.com/ip7z/7zip",
+      "release": "25.01",
+      "release_tag": "https://github.com/ip7z/7zip/releases/tag/25.01",
+      "download_base": "https://github.com/ip7z/7zip/releases/download/25.01",
+      "archive_assets": {
+        "7zr.exe": {
+          "size": 601088,
+          "sha256": "27cbe3d5804ad09e90bbcaa916da0d5c3b0be9462d0e0fb6cb54be5ed9030875"
+        },
+        "7z2501-extra.7z": {
+          "size": 1636158,
+          "sha256": "cd3cf38085c2cc6839cf72716dafb3175ae425f4fd34faafc6c0b64d618d307f"
+        }
+      },
+      "extracted_executable": {
+        "path": "x64/7za.exe",
+        "size": 1334784,
+        "sha256": "574bb90d17732f3cc4145fd4ba12d8f29b9d63400881c0e6fe3110c88b0485de"
+      },
+      "license_files": [
+        "licenses/7zip/License.txt",
+        "licenses/7zip/readme.txt"
+      ],
+      "note": "Installer-side extractor: both release assets are SHA-256 pinned, x64/7za.exe is verified after the extra archive is unpacked by the pinned 7zr.exe (voicepack_backend/setup_assets.py SEVEN_ZIP_*)"
+    }
+  ],
+  "not_distributed": [
+    "interpreters",
+    "CUDA runtimes",
+    "model weights",
+    "user media",
+    "datasets",
+    "installed manifests"
+  ],
+  "application_opensource_license_selected": false,
+  "gsv_component_profile": {
+    "id": "vocalis-gsv-core-v1",
+    "retained_versions": [
+      "v2ProPlus",
+      "v4",
+      "v5dev",
+      "v5turbo"
+    ],
+    "upstream_baselines_preserved": true,
+    "independent_baselines": [
+      "../voicepack_backend/source_baseline_core_legacy.json",
+      "../voicepack_backend/source_baseline_core_legacy_original.json",
+      "../voicepack_backend/source_baseline_core_v5.json"
+    ],
+    "removed_assets_policy": "../voicepack_backend/gsv_core_removed_assets.json",
+    "in_place_production_pruning": false,
+    "model_installation": "all four families together",
+    "initial_legacy_archive_download_unchanged": true,
+    "licenses": "Preserved, including removed-component licenses in retained_licenses; redistribution rights still require verification"
+  }
+}

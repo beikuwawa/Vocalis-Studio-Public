@@ -1,0 +1,205 @@
+Windows x64 · 运行库文件版本
+从 Windows 文件版本资源读取。无版本资源的项目另注明来源。路径相对 runtime。
+
+产品版本	文件版本	文件
+7.0.2	61.3.100	avcodec-61.dll
+7.0.2	61.1.100	avformat-61.dll
+7.0.2	59.8.100	avutil-59.dll
+6.7.3.0	6.7.3.0	generic/qtuiotouchplugin.dll
+6.7.3.0	6.7.3.0	iconengines/qsvgicon.dll
+6.7.3.0	6.7.3.0	imageformats/qgif.dll
+6.7.3.0	6.7.3.0	imageformats/qico.dll
+6.7.3.0	6.7.3.0	imageformats/qjpeg.dll
+6.7.3.0	6.7.3.0	imageformats/qsvg.dll
+6.7.3.0	6.7.3.0	multimedia/ffmpegmediaplugin.dll
+6.7.3.0	6.7.3.0	multimedia/windowsmediaplugin.dll
+6.7.3.0	6.7.3.0	networkinformation/qnetworklistmanager.dll
+6.7.3.0	6.7.3.0	platforms/qwindows.dll
+—	—	python/Lib/site-packages/numpy.libs/libopenblas64__v0.3.23-293-gc2f4bdbb-gcc_10_3_0-2bde3a66a51006b2b53eb373ff767a3f.dll
+7.0.2	61.3.100	python/Lib/site-packages/PySide6/avcodec-61.dll
+7.0.2	61.1.100	python/Lib/site-packages/PySide6/avformat-61.dll
+7.0.2	59.8.100	python/Lib/site-packages/PySide6/avutil-59.dll
+—	—	python/Lib/site-packages/PySide6/opengl32sw.dll
+6.7.3.0	6.7.3.0	python/Lib/site-packages/PySide6/plugins/iconengines/qsvgicon.dll
+6.7.3.0	6.7.3.0	python/Lib/site-packages/PySide6/plugins/imageformats/qgif.dll
+6.7.3.0	6.7.3.0	python/Lib/site-packages/PySide6/plugins/imageformats/qicns.dll
+6.7.3.0	6.7.3.0	python/Lib/site-packages/PySide6/plugins/imageformats/qico.dll
+6.7.3.0	6.7.3.0	python/Lib/site-packages/PySide6/plugins/imageformats/qjpeg.dll
+6.7.3.0	6.7.3.0	python/Lib/site-packages/PySide6/plugins/imageformats/qpdf.dll
+6.7.3.0	6.7.3.0	python/Lib/site-packages/PySide6/plugins/imageformats/qsvg.dll
+6.7.3.0	6.7.3.0	python/Lib/site-packages/PySide6/plugins/imageformats/qtga.dll
+6.7.3.0	6.7.3.0	python/Lib/site-packages/PySide6/plugins/imageformats/qtiff.dll
+6.7.3.0	6.7.3.0	python/Lib/site-packages/PySide6/plugins/imageformats/qwbmp.dll
+6.7.3.0	6.7.3.0	python/Lib/site-packages/PySide6/plugins/imageformats/qwebp.dll
+6.7.3.0	6.7.3.0	python/Lib/site-packages/PySide6/plugins/multimedia/ffmpegmediaplugin.dll
+6.7.3.0	6.7.3.0	python/Lib/site-packages/PySide6/plugins/multimedia/windowsmediaplugin.dll
+6.7.3.0	6.7.3.0	python/Lib/site-packages/PySide6/plugins/networkinformation/qnetworklistmanager.dll
+6.7.3.0	6.7.3.0	python/Lib/site-packages/PySide6/plugins/platforms/qdirect2d.dll
+6.7.3.0	6.7.3.0	python/Lib/site-packages/PySide6/plugins/platforms/qminimal.dll
+6.7.3.0	6.7.3.0	python/Lib/site-packages/PySide6/plugins/platforms/qwindows.dll
+6.7.3.0	6.7.3.0	python/Lib/site-packages/PySide6/plugins/styles/qmodernwindowsstyle.dll
+6.7.3.0	6.7.3.0	python/Lib/site-packages/PySide6/plugins/tls/qcertonlybackend.dll
+6.7.3.0	6.7.3.0	python/Lib/site-packages/PySide6/plugins/tls/qopensslbackend.dll
+6.7.3.0	6.7.3.0	python/Lib/site-packages/PySide6/plugins/tls/qschannelbackend.dll
+—	—	python/Lib/site-packages/PySide6/pyside6.abi3.dll
+6.7.3.0	6.7.3.0	python/Lib/site-packages/PySide6/Qt6Core.dll
+6.7.3.0	6.7.3.0	python/Lib/site-packages/PySide6/Qt6Gui.dll
+6.7.3.0	6.7.3.0	python/Lib/site-packages/PySide6/Qt6Multimedia.dll
+6.7.3.0	6.7.3.0	python/Lib/site-packages/PySide6/Qt6Network.dll
+6.7.3.0	6.7.3.0	python/Lib/site-packages/PySide6/Qt6Pdf.dll
+6.7.3.0	6.7.3.0	python/Lib/site-packages/PySide6/Qt6Svg.dll
+6.7.3.0	6.7.3.0	python/Lib/site-packages/PySide6/Qt6Widgets.dll
+7.0.2	5.1.100	python/Lib/site-packages/PySide6/swresample-5.dll
+7.0.2	8.1.100	python/Lib/site-packages/PySide6/swscale-8.dll
+—	—	python/Lib/site-packages/shiboken6/shiboken6.abi3.dll
+3.0.9	3.0.9	python/libcrypto-3.dll
+—	—	python/libffi-8.dll
+3.0.9	3.0.9	python/libssl-3.dll
+3.11.5	3.11.5	python/python.exe
+3.11.5	3.11.5	python/python3.dll
+3.11.5	3.11.5	python/python311.dll
+3.11.5	3.11.5	python/pythonw.exe
+3.42.0.0	3.42.0.0	python/sqlite3.dll
+6.7.3.0	6.7.3.0	qml/Qt/labs/folderlistmodel/qmlfolderlistmodelplugin.dll
+6.7.3.0	6.7.3.0	qml/QtQml/Base/qmlplugin.dll
+6.7.3.0	6.7.3.0	qml/QtQml/Models/modelsplugin.dll
+6.7.3.0	6.7.3.0	qml/QtQml/qmlmetaplugin.dll
+6.7.3.0	6.7.3.0	qml/QtQml/WorkerScript/workerscriptplugin.dll
+6.7.3.0	6.7.3.0	qml/QtQuick/Controls/Basic/impl/qtquickcontrols2basicstyleimplplugin.dll
+6.7.3.0	6.7.3.0	qml/QtQuick/Controls/Basic/qtquickcontrols2basicstyleplugin.dll
+6.7.3.0	6.7.3.0	qml/QtQuick/Controls/Fusion/impl/qtquickcontrols2fusionstyleimplplugin.dll
+6.7.3.0	6.7.3.0	qml/QtQuick/Controls/Fusion/qtquickcontrols2fusionstyleplugin.dll
+6.7.3.0	6.7.3.0	qml/QtQuick/Controls/Imagine/impl/qtquickcontrols2imaginestyleimplplugin.dll
+6.7.3.0	6.7.3.0	qml/QtQuick/Controls/Imagine/qtquickcontrols2imaginestyleplugin.dll
+6.7.3.0	6.7.3.0	qml/QtQuick/Controls/impl/qtquickcontrols2implplugin.dll
+6.7.3.0	6.7.3.0	qml/QtQuick/Controls/Material/impl/qtquickcontrols2materialstyleimplplugin.dll
+6.7.3.0	6.7.3.0	qml/QtQuick/Controls/Material/qtquickcontrols2materialstyleplugin.dll
+6.7.3.0	6.7.3.0	qml/QtQuick/Controls/qtquickcontrols2plugin.dll
+6.7.3.0	6.7.3.0	qml/QtQuick/Controls/Universal/impl/qtquickcontrols2universalstyleimplplugin.dll
+6.7.3.0	6.7.3.0	qml/QtQuick/Controls/Universal/qtquickcontrols2universalstyleplugin.dll
+6.7.3.0	6.7.3.0	qml/QtQuick/Controls/Windows/impl/qtquickcontrols2windowsstyleimplplugin.dll
+6.7.3.0	6.7.3.0	qml/QtQuick/Controls/Windows/qtquickcontrols2windowsstyleplugin.dll
+6.7.3.0	6.7.3.0	qml/QtQuick/Dialogs/qtquickdialogsplugin.dll
+6.7.3.0	6.7.3.0	qml/QtQuick/Dialogs/quickimpl/qtquickdialogs2quickimplplugin.dll
+6.7.3.0	6.7.3.0	qml/QtQuick/Effects/effectsplugin.dll
+6.7.3.0	6.7.3.0	qml/QtQuick/Layouts/qquicklayoutsplugin.dll
+6.7.3.0	6.7.3.0	qml/QtQuick/NativeStyle/qtquickcontrols2nativestyleplugin.dll
+6.7.3.0	6.7.3.0	qml/QtQuick/qtquick2plugin.dll
+6.7.3.0	6.7.3.0	qml/QtQuick/Shapes/qmlshapesplugin.dll
+6.7.3.0	6.7.3.0	qml/QtQuick/Templates/qtquicktemplates2plugin.dll
+6.7.3.0	6.7.3.0	qml/QtQuick/Window/quickwindowplugin.dll
+6.7.3.0	6.7.3.0	Qt6Core.dll
+6.7.3.0	6.7.3.0	Qt6Gui.dll
+6.7.3.0	6.7.3.0	Qt6LabsFolderListModel.dll
+6.7.3.0	6.7.3.0	Qt6Multimedia.dll
+6.7.3.0	6.7.3.0	Qt6Network.dll
+6.7.3.0	6.7.3.0	Qt6OpenGL.dll
+6.7.3.0	6.7.3.0	Qt6Qml.dll
+6.7.3.0	6.7.3.0	Qt6QmlModels.dll
+6.7.3.0	6.7.3.0	Qt6QmlWorkerScript.dll
+6.7.3.0	6.7.3.0	Qt6Quick.dll
+6.7.3.0	6.7.3.0	Qt6QuickControls2.dll
+6.7.3.0	6.7.3.0	Qt6QuickControls2Basic.dll
+6.7.3.0	6.7.3.0	Qt6QuickControls2BasicStyleImpl.dll
+6.7.3.0	6.7.3.0	Qt6QuickControls2Fusion.dll
+6.7.3.0	6.7.3.0	Qt6QuickControls2FusionStyleImpl.dll
+6.7.3.0	6.7.3.0	Qt6QuickControls2Imagine.dll
+6.7.3.0	6.7.3.0	Qt6QuickControls2ImagineStyleImpl.dll
+6.7.3.0	6.7.3.0	Qt6QuickControls2Impl.dll
+6.7.3.0	6.7.3.0	Qt6QuickControls2Material.dll
+6.7.3.0	6.7.3.0	Qt6QuickControls2MaterialStyleImpl.dll
+6.7.3.0	6.7.3.0	Qt6QuickControls2Universal.dll
+6.7.3.0	6.7.3.0	Qt6QuickControls2UniversalStyleImpl.dll
+6.7.3.0	6.7.3.0	Qt6QuickControls2WindowsStyleImpl.dll
+6.7.3.0	6.7.3.0	Qt6QuickDialogs2.dll
+6.7.3.0	6.7.3.0	Qt6QuickDialogs2QuickImpl.dll
+6.7.3.0	6.7.3.0	Qt6QuickDialogs2Utils.dll
+6.7.3.0	6.7.3.0	Qt6QuickEffects.dll
+6.7.3.0	6.7.3.0	Qt6QuickLayouts.dll
+6.7.3.0	6.7.3.0	Qt6QuickShapes.dll
+6.7.3.0	6.7.3.0	Qt6QuickTemplates2.dll
+6.7.3.0	6.7.3.0	Qt6Svg.dll
+7.0.2	5.1.100	swresample-5.dll
+7.0.2	8.1.100	swscale-8.dll
+6.7.3.0	6.7.3.0	tls/qcertonlybackend.dll
+6.7.3.0	6.7.3.0	tls/qopensslbackend.dll
+6.7.3.0	6.7.3.0	tls/qschannelbackend.dll
+
+PySide6、Shiboken 版本见下方 dist-info。opengl32sw.dll 内部标记为 Mesa 11.2.2、LLVM 3.6.2。libffi 和 OpenBLAS 见 Python 及 NumPy 随附声明。
+
+Python 运行依赖与许可原文（相对 python/Lib/site-packages）
+
+PySide6 6.7.3
+https://pypi.org/project/PySide6/6.7.3/
+../../../licenses/Qt-6.7.3-LGPL-3.0-only.txt
+../../../licenses/Qt-6.7.3-GPL-3.0-only.txt
+
+PySide6_Addons 6.7.3
+https://pypi.org/project/PySide6_Addons/6.7.3/
+../../../licenses/Qt-6.7.3-LGPL-3.0-only.txt
+../../../licenses/Qt-6.7.3-GPL-3.0-only.txt
+
+PySide6_Essentials 6.7.3
+https://pypi.org/project/PySide6_Essentials/6.7.3/
+../../../licenses/Qt-6.7.3-LGPL-3.0-only.txt
+../../../licenses/Qt-6.7.3-GPL-3.0-only.txt
+
+absl-py 2.5.1
+https://pypi.org/project/absl-py/2.5.1/
+absl_py-2.5.1.dist-info/licenses/AUTHORS
+absl_py-2.5.1.dist-info/licenses/LICENSE
+
+grpcio 1.85.1
+https://pypi.org/project/grpcio/1.85.1/
+grpcio-1.85.1.dist-info/licenses/LICENSE
+
+Markdown 3.11.3
+https://pypi.org/project/Markdown/3.11.3/
+markdown-3.11.3.dist-info/licenses/LICENSE.md
+
+MarkupSafe 3.0.4
+https://pypi.org/project/MarkupSafe/3.0.4/
+markupsafe-3.0.4.dist-info/licenses/LICENSE.txt
+
+numpy 1.26.4
+https://pypi.org/project/numpy/1.26.4/
+numpy-1.26.4.dist-info/LICENSE.txt
+
+packaging 26.3
+https://pypi.org/project/packaging/26.3/
+packaging-26.3.dist-info/licenses/LICENSE
+packaging-26.3.dist-info/licenses/LICENSE.APACHE
+packaging-26.3.dist-info/licenses/LICENSE.BSD
+
+pillow 13.0.0
+https://pypi.org/project/pillow/13.0.0/
+pillow-13.0.0.dist-info/licenses/LICENSE
+
+protobuf 7.36.2
+https://pypi.org/project/protobuf/7.36.2/
+protobuf-7.36.2.dist-info/LICENSE
+
+setuptools 65.5.0
+https://pypi.org/project/setuptools/65.5.0/
+setuptools-65.5.0.dist-info/LICENSE
+
+shiboken6 6.7.3
+https://pypi.org/project/shiboken6/6.7.3/
+../../../licenses/Qt-6.7.3-LGPL-3.0-only.txt
+../../../licenses/Qt-6.7.3-GPL-3.0-only.txt
+
+tensorboard 2.21.0
+https://pypi.org/project/tensorboard/2.21.0/
+tensorboard-2.21.0.dist-info/licenses/LICENSE
+
+tensorboard-data-server 0.7.2
+https://pypi.org/project/tensorboard-data-server/0.7.2/
+../../../licenses/Apache-2.0.txt
+
+typing_extensions 4.16.0
+https://pypi.org/project/typing_extensions/4.16.0/
+typing_extensions-4.16.0.dist-info/licenses/LICENSE
+
+Werkzeug 3.1.9
+https://pypi.org/project/Werkzeug/3.1.9/
+werkzeug-3.1.9.dist-info/licenses/LICENSE.txt

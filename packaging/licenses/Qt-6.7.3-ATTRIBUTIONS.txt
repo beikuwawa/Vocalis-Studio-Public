@@ -1,0 +1,217 @@
+Qt 6.7.3 · 模块内第三方声明
+
+从 Qt 官方 v6.7.3 对应源模块的 qt_attribution.json 摘录版权、版本、使用场景和许可信息。保留条件编译项的声明。不同配置实际启用的库可能有差异。
+
+This software is based in part on the work of the Independent JPEG Group.
+Portions of this software are copyright © 2024 The FreeType Project (www.freetype.org). All rights reserved.
+
+LibJPEG-turbo 3.0.4
+https://raw.githubusercontent.com/qt/qtbase/v6.7.3/src/3rdparty/libjpeg/qt_attribution.json
+Used in the qjpeg image plugin. Configure with -system-libjpeg or -no-libjpeg to avoid.
+Independent JPEG Group License and BSD 3-Clause "New" or "Revised" License
+Qt-6.7.3-libjpeg-COPYRIGHT.txt ← https://raw.githubusercontent.com/qt/qtbase/v6.7.3/src/3rdparty/libjpeg/COPYRIGHT.txt
+Qt-6.7.3-libjpeg-LICENSE.txt ← https://raw.githubusercontent.com/qt/qtbase/v6.7.3/src/3rdparty/libjpeg/LICENSE
+Qt-6.7.3-libjpeg-ijg-license.txt ← https://raw.githubusercontent.com/qt/qtbase/v6.7.3/src/3rdparty/libjpeg/ijg-license.txt
+
+LibPNG 1.6.44
+https://raw.githubusercontent.com/qt/qtbase/v6.7.3/src/3rdparty/libpng/qt_attribution.json
+Used in the qpng image plugin. Configure with -system-libpng or -no-libpng to avoid.
+libpng License and PNG Reference Library version 2
+Copyright (c) 1995-2024 The PNG Reference Library Authors
+Copyright (c) 2000-2024 Cosmin Truta
+Copyright (c) 1998-2018 Glenn Randers-Pehrson
+Copyright (c) 1996-1997 Andreas Dilger
+Copyright (c) 1995-1996 Guy Eric Schalnat, Group 42, Inc.
+Copyright (c) 2000-2017 Simon-Pierre Cadieux
+Copyright (c) 2000-2017 Eric S. Raymond
+Copyright (c) 2000-2017 Mans Rullgard
+Copyright (c) 2000-2017 Gilles Vollant
+Copyright (c) 2000-2017 James Yu
+Copyright (c) 2000-2017 Mandar Sahastrabuddhe
+Copyright (c) 1998-2000 Tom Lane
+Copyright (c) 1998-2000 Willem van Schaik
+Copyright (c) 1996-1997 John Bowler
+Copyright (c) 1996-1997 Kevin Bracey
+Copyright (c) 1996-1997 Sam Bushell
+Copyright (c) 1996-1997 Magnus Holmgren
+Copyright (c) 1996-1997 Greg Roelofs
+Copyright (c) 1996-1997 Tom Tanner
+Copyright (c) 1995-1996 Dave Martindale
+Copyright (c) 1995-1996 Paul Schmidt
+Copyright (c) 1995-1996 Tim Wegner
+Qt-6.7.3-libpng-LICENSE.txt ← https://raw.githubusercontent.com/qt/qtbase/v6.7.3/src/3rdparty/libpng/LICENSE
+
+HarfBuzz-NG 9.0.0
+https://raw.githubusercontent.com/qt/qtbase/v6.7.3/src/3rdparty/harfbuzz-ng/qt_attribution.json
+Optionally used in Qt GUI. Configure with -system-harfbuzz to force the use of the system library, or -qt-harfbuzz to link statically to the library that is bundled with your Qt version.
+MIT License
+Copyright © 2010-2022  Google, Inc.
+Copyright © 2015-2020  Ebrahim Byagowi
+Copyright © 2019,2020  Facebook, Inc.
+Copyright © 2012,2015  Mozilla Foundation
+Copyright © 2011  Codethink Limited
+Copyright © 2008,2010  Nokia Corporation and/or its subsidiary(-ies)
+Copyright © 2009  Keith Stribley
+Copyright © 2011  Martin Hosken and SIL International
+Copyright © 2007  Chris Wilson
+Copyright © 2005,2006,2020,2021,2022,2023  Behdad Esfahbod
+Copyright © 2004,2007,2008,2009,2010,2013,2021,2022,2023  Red Hat, Inc.
+Copyright © 1998-2005  David Turner and Werner Lemberg
+Copyright © 2016  Igalia S.L.
+Copyright © 2022  Matthias Clasen
+Copyright © 2018,2021  Khaled Hosny
+Copyright © 2018,2019,2020  Adobe, Inc
+Copyright © 2013-2015  Alexei Podtelezhnikov
+Qt-6.7.3-harfbuzz-ng-COPYING.txt ← https://raw.githubusercontent.com/qt/qtbase/v6.7.3/src/3rdparty/harfbuzz-ng/COPYING
+
+Freetype 2 2.13.3
+https://raw.githubusercontent.com/qt/qtbase/v6.7.3/src/3rdparty/freetype/qt_attribution.json
+Optionally used in Qt GUI and platform plugins. Configure with -no-freetype, or -system-freetype to avoid.
+Freetype Project License or GNU General Public License v2.0 only
+Copyright (c) 2007-2014 Adobe Systems Incorporated
+Copyright (c) 2004-2024 Albert Chin-A-Young
+Copyright (c) 2018-2024 Armin Hasitzka, David Turner, Robert Wilhelm, and Werner Lemberg
+Copyright (c) 2000 Computing Research Labs, New Mexico State University
+Copyright (c) 1996-2024 David Turner, Robert Wilhelm, Dominik Röttsches, and Werner Lemberg
+Copyright (c) 2004-2024 David Turner, Robert Wilhelm, Werner Lemberg and George Williams
+Copyright (c) 2022-2024 David Turner, Robert Wilhelm, Werner Lemberg, and Moazin Khatti
+Copyright (c) 2008-2024 David Turner, Robert Wilhelm, Werner Lemberg, and suzuki toshiya
+Copyright (c) 2003-2024 David Turner, Robert Wilhelm, and Werner Lemberg
+Copyright (c) 2005-2024 David Turner
+Copyright (c) 2007-2024 Derek Clegg and Michael Toftdal
+Copyright (c) 2007 Dmitry Timoshkov for Codeweavers
+Copyright (c) 2001-2015 Francesco Zappa Nardelli
+Copyright (c) 2005, 2007, 2008, 2013 George Williams
+Copyright (c) 2013-2024 Google, Inc. Google Author(s) Behdad Esfahbod and Stuart Gill
+Copyright (c) 2013-2022 Google, Inc.
+Copyright (c) 2003 Huw D M Davies for Codeweavers
+Copyright (c) 2010-2024 Joel Klinghed
+Copyright (c) 1996-2024 Just van Rossum, David Turner, Robert Wilhelm, and Werner Lemberg
+Copyright (c) 2003-2024 Masatake YAMATO and Redhat K.K.
+Copyright (c) 2004-2024 Masatake YAMATO, Redhat K.K, David Turner, Robert Wilhelm, and Werner Lemberg
+Copyright (c) 2019-2024 Nikhil Ramakrishnan, David Turner, Robert Wilhelm, and Werner Lemberg
+Copyright (c) 2009-2024 Oran Agra and Mickey Gabel
+Copyright (c) 2007-2024 Rahul Bhalerao <rahul.bhalerao@redhat.com>
+Copyright (c) 2002-2024 Roberto Alameda
+Copyright (c) 2015-2024 Werner Lemberg
+Copyright (c) 2004-2024 suzuki toshiya, Masatake YAMATO, Red Hat K.K., David Turner, Robert Wilhelm, and Werner Lemberg
+Copyright (c) 2019 nyorain
+Copyright (c) 2022-2024 David Turner, Robert Wilhelm, Werner Lemberg, George Williams, and Dominik Röttsches
+Copyright (C) 2009, 2023  Red Hat, Inc.
+Qt-6.7.3-freetype-LICENSE.txt ← https://raw.githubusercontent.com/qt/qtbase/v6.7.3/src/3rdparty/freetype/LICENSE.txt
+
+Freetype 2 - zlib
+https://raw.githubusercontent.com/qt/qtbase/v6.7.3/src/3rdparty/freetype/qt_attribution.json
+Optionally used in Qt GUI and platform plugins. Configure with -no-freetype, or -system-freetype to avoid.
+zlib License
+Copyright (C) 1995-2023 Jean-loup Gailly and Mark Adler
+Qt-6.7.3-freetype-ZLIB-LICENSE.txt ← https://raw.githubusercontent.com/qt/qtbase/v6.7.3/src/3rdparty/freetype/ZLIB-LICENSE.txt
+
+Freetype 2 - Bitmap Distribution Format (BDF) support
+https://raw.githubusercontent.com/qt/qtbase/v6.7.3/src/3rdparty/freetype/qt_attribution.json
+Optionally used in Qt GUI and platform plugins. Configure with -no-freetype, or -system-freetype to avoid.
+MIT License
+Copyright (c) 2000 Computing Research Labs, New Mexico State University
+Copyright (c) 2001-2014 Francesco Zappa Nardelli
+Qt-6.7.3-freetype-BDF-LICENSE.txt ← https://raw.githubusercontent.com/qt/qtbase/v6.7.3/src/3rdparty/freetype/BDF-LICENSE.txt
+
+Freetype 2 - Portable Compiled Format (PCF) support
+https://raw.githubusercontent.com/qt/qtbase/v6.7.3/src/3rdparty/freetype/qt_attribution.json
+Optionally used in Qt GUI and platform plugins. Configure with -no-freetype, or -system-freetype to avoid.
+MIT License and MIT Open Group variant
+Copyright (c) 2001, 2012 David Turner, Robert Wilhelm, and Werner Lemberg
+Copyright (c) 2000-2014 Francesco Zappa Nardelli
+Copyright (c) 1990, 1994, 1998 The Open Group
+Qt-6.7.3-freetype-PCF-LICENSE.txt ← https://raw.githubusercontent.com/qt/qtbase/v6.7.3/src/3rdparty/freetype/PCF-LICENSE.txt
+
+PCRE2 10.44
+https://raw.githubusercontent.com/qt/qtbase/v6.7.3/src/3rdparty/pcre2/qt_attribution.json
+Optionally used in Qt Core (QRegularExpression). Configure with -system-pcre or -no-pcre to avoid.
+BSD 3-clause "New" or "Revised" License with PCRE2 binary-like Packages Exception
+Copyright (c) 1997-2024 University of Cambridge
+Copyright (c) 2010-2024 Zoltan Herczeg
+Qt-6.7.3-pcre2-LICENCE.txt ← https://raw.githubusercontent.com/qt/qtbase/v6.7.3/src/3rdparty/pcre2/LICENCE
+
+PCRE2 - Stack-less Just-In-Time Compiler 10.44
+https://raw.githubusercontent.com/qt/qtbase/v6.7.3/src/3rdparty/pcre2/qt_attribution.json
+Optionally used in Qt Core (QRegularExpression). Configure with -system-pcre or -no-pcre to avoid.
+BSD 2-clause "Simplified" License
+Copyright (c) 2009-2024 Zoltan Herczeg
+Qt-6.7.3-pcre2-LICENCE-SLJIT.txt ← https://raw.githubusercontent.com/qt/qtbase/v6.7.3/src/3rdparty/pcre2/LICENCE-SLJIT
+
+Data Compression Library (zlib) 1.3.1
+https://raw.githubusercontent.com/qt/qtbase/v6.7.3/src/3rdparty/zlib/qt_attribution.json
+Optionally used in Qt Core and development tools. Configure with -system-zlib to avoid.
+zlib License
+(C) 1995-2024 Jean-loup Gailly and Mark Adler
+Qt-6.7.3-zlib-LICENSE.txt ← https://raw.githubusercontent.com/qt/qtbase/v6.7.3/src/3rdparty/zlib/LICENSE
+
+Efficient Binary-Decimal and Decimal-Binary Conversion Routines for IEEE Doubles 3.3.0
+https://raw.githubusercontent.com/qt/qtbase/v6.7.3/src/3rdparty/double-conversion/qt_attribution.json
+Used in Qt Core. Configure with -system-doubleconversion or -no-doubleconversion to avoid.
+BSD 3-clause "New" or "Revised" License
+Copyright 2006-2012, the V8 project authors
+Qt-6.7.3-double-conversion-LICENSE.txt ← https://raw.githubusercontent.com/qt/qtbase/v6.7.3/src/3rdparty/double-conversion/LICENSE
+
+MD4C 0.5.2
+https://raw.githubusercontent.com/qt/qtbase/v6.7.3/src/3rdparty/md4c/qt_attribution.json
+Optionally used in QTextDocument if configured with textmarkdownreader.
+MIT License
+Copyright © 2016-2024 Martin Mitáš
+Qt-6.7.3-md4c-LICENSE.md ← https://raw.githubusercontent.com/qt/qtbase/v6.7.3/src/3rdparty/md4c/LICENSE.md
+
+TinyCBOR 0.6.0
+https://raw.githubusercontent.com/qt/qtbase/v6.7.3/src/3rdparty/tinycbor/qt_attribution.json
+Used for QCborStreamReader and QCborStreamWriter.
+MIT License
+Copyright (C) 2015-2021 Intel Corporation
+Qt-6.7.3-tinycbor-LICENSE.txt ← https://raw.githubusercontent.com/qt/qtbase/v6.7.3/src/3rdparty/tinycbor/LICENSE
+
+Easing Equations by Robert Penner
+https://raw.githubusercontent.com/qt/qtbase/v6.7.3/src/3rdparty/easing/qt_attribution.json
+Used in Qt Core (QEasingCurve).
+BSD 3-clause "New" or "Revised" License
+Copyright (c) 2001 Robert Penner
+Qt-6.7.3-easing-LICENSE.txt ← https://raw.githubusercontent.com/qt/qtbase/v6.7.3/src/3rdparty/easing/LICENSE
+
+Wintab API
+https://raw.githubusercontent.com/qt/qtbase/v6.7.3/src/3rdparty/wintab/qt_attribution.json
+Used in the Qt platform plugin for Windows. Configure with -no-feature-tabletevent to avoid.
+LCS-Telegraphics License
+Copyright 1991-1998 by LCS/Telegraphics.
+Qt-6.7.3-wintab.txt ← 同目录 wintab.h 及 pktdef.h 的版权头
+
+WebP (libwebp) 1.4.0
+https://raw.githubusercontent.com/qt/qtimageformats/v6.7.3/src/3rdparty/libwebp/qt_attribution.json
+Used in the qwebp image plugin if no system libwebp is found.
+BSD 3-clause "New" or "Revised" License
+Copyright (c) 2010, Google Inc. All rights reserved.
+Qt-6.7.3-libwebp-COPYING.txt ← https://raw.githubusercontent.com/qt/qtimageformats/v6.7.3/src/3rdparty/libwebp/COPYING
+
+TIFF Software Distribution (libtiff) 4.6.0
+https://raw.githubusercontent.com/qt/qtimageformats/v6.7.3/src/3rdparty/libtiff/qt_attribution.json
+Used in the qtiff image plugin if no system libtiff is found.
+libtiff License
+Copyright (c) 1988-1997 Sam Leffler
+Copyright (c) 1991-1997 Silicon Graphics, Inc.
+Qt-6.7.3-libtiff-COPYRIGHT.txt ← https://raw.githubusercontent.com/qt/qtimageformats/v6.7.3/src/3rdparty/libtiff/COPYRIGHT
+
+JavaScriptCore Macro Assembler
+https://raw.githubusercontent.com/qt/qtdeclarative/v6.7.3/src/3rdparty/masm/qt_attribution.json
+Used in Qt QML.
+BSD 2-clause "Simplified" License
+Copyright (C) 2003-2018 Apple Inc. All rights reserved.
+Copyright (C) 2007 Justin Haygood (jhaygood@reaktix.com)
+Copyright (C) 2007-2009 Torch Mobile, Inc. All rights reserved. (http://www.torchmobile.com/)
+Copyright (C) 2009, 2010 University of Szeged
+Copyright (C) 2009-2011 STMicroelectronics. All rights reserved.
+Copyright (C) 2010 MIPS Technologies, Inc. All rights reserved.
+Copyright (C) 2010 Peter Varga (pvarga@inf.u-szeged.hu), University of Szeged
+Copyright (C) 2010 MIPS Technologies, Inc. All rights reserved.
+Copyright (C) 2010, 2011 Research In Motion Limited. All rights reserved.
+Copyright (C) 2011 Google Inc. All rights reserved.
+Copyright (C) 2013 Samsung Electronics. All rights reserved.
+Copyright (C) 2015 Cisco Systems, Inc. All rights reserved.
+Copyright (c) 2002-2009 Vivek Thampi
+Qt-6.7.3-masm-LICENSE.txt ← https://raw.githubusercontent.com/qt/qtdeclarative/v6.7.3/src/3rdparty/masm/LICENSE
+

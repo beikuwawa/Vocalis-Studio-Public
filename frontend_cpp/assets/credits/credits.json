@@ -1,0 +1,351 @@
+{
+  "title": "开发与鸣谢",
+  "developerTitle": "开发人员",
+  "thanksTitle": "特别鸣谢",
+  "rankNote": "排名不分先后",
+  "developers": [
+    {
+      "id": "beiku",
+      "name": "beiku",
+      "role": "Vocalis作者及架构设计",
+      "avatar": "beiku.jpg",
+      "avatarFit": "cover",
+      "avatarZoom": 1.0,
+      "thumbnailPositionY": 39,
+      "detailFit": "cover",
+      "detailPositionY": 42,
+      "bio": [
+        "语音包创作者 深耕于战争雷霆语音包制作，第一人称台词叙事构建，语音包教学等。Vocalis Studio 语音包制作平台作者"
+      ],
+      "contributions": [
+        {
+          "title": "产品与架构",
+          "text": "发起 Vocalis Studio，负责产品方向、整体架构和核心工作流设计。"
+        },
+        {
+          "title": "语音制作流程",
+          "text": "设计从数据集、打标和训练，到语音生成、音轨编辑与导出的流程。"
+        },
+        {
+          "title": "战雷模组适配",
+          "text": "设计空战、陆战语音包的制作、校对和 FMOD 打包流程。"
+        }
+      ],
+      "links": [
+        {
+          "label": "GitHub 主页",
+          "url": "https://github.com/beikuwawa"
+        },
+        {
+          "label": "哔哩哔哩主页",
+          "url": "https://space.bilibili.com/441394282"
+        }
+      ]
+    },
+    {
+      "id": "grifons",
+      "name": "格里芬の416",
+      "role": "UI 设计、架构及业务逻辑",
+      "avatar": "grifons416.png",
+      "avatarFit": "cover",
+      "avatarZoom": 1.0,
+      "thumbnailPositionY": 48,
+      "detailFit": "cover",
+      "detailPositionY": 46,
+      "bio": [
+        "格里芬の416（Henriette），OPEX Sound Mod 中文社区经理，负责中文本地化、资料提交和项目维护。同时参与 CMO_CN，为《Command: Modern Operations》提交中文翻译数据。"
+      ],
+      "contributions": [
+        {
+          "title": "界面设计",
+          "text": "重做首页、项目概览、训练与空陆制作页面，统一排版、交互和弹窗样式。"
+        },
+        {
+          "title": "界面架构",
+          "text": "重组标题栏、页面栈和状态栏，统一页面返回路径，梳理项目、工具与设置之间的导航。"
+        },
+        {
+          "title": "业务逻辑",
+          "text": "将已有说话人的模型和参考卡复用整合进新流程，让训练阶段和待处理项在工作流里直接可见。"
+        }
+      ],
+      "links": [
+        {
+          "label": "Vocalis Studio PR #10",
+          "url": "https://github.com/beikuwawa/Vocalis-Studio/pull/10"
+        },
+        {
+          "label": "GitHub 主页",
+          "url": "https://github.com/Henriette-0416"
+        },
+        {
+          "label": "个人网站",
+          "url": "https://grifons416.com/"
+        },
+        {
+          "label": "哔哩哔哩主页",
+          "url": "https://space.bilibili.com/433379412"
+        }
+      ]
+    },
+    {
+      "id": "diderde",
+      "name": "Diderde",
+      "role": "架构与业务逻辑设计、数据集处理",
+      "avatar": "diderde.jpg",
+      "avatarFit": "cover",
+      "avatarZoom": 1.0,
+      "thumbnailPositionY": 51,
+      "detailFit": "cover",
+      "detailPositionY": 51,
+      "bio": [
+        "语音包制作者，也开发语音和桌面工具。GitHub 上的 TTS-Hub 为多家语音合成服务提供统一的调用接口，另有 Markdown 阅读器，以及面向 Python 源码混淆的练习项目 Practice-encryption。"
+      ],
+      "contributions": [
+        {
+          "title": "架构设计",
+          "text": "参与早期 C++／Qt Quick 前端迁移，搭建原生窗口、QML 组件与 Python 服务之间的通信基础；后续版本沿用了其中的核心设计。"
+        },
+        {
+          "title": "业务逻辑",
+          "text": "参与工具与任务流程重构，将冲突判断等逻辑集中到服务层，并为长任务设计进度反馈和取消机制。"
+        },
+        {
+          "title": "数据集处理",
+          "text": "参与训练数据集处理模块建设，完善训练前的分阶段处理流程；同时为素材裁剪、静音检测与分段导出提供了工具基础。"
+        }
+      ],
+      "links": [
+        {
+          "label": "Diderde 的 PR #6",
+          "url": "https://github.com/beikuwawa/Vocalis-Studio/pull/6"
+        },
+        {
+          "label": "PR #7",
+          "url": "https://github.com/beikuwawa/Vocalis-Studio/pull/7"
+        },
+        {
+          "label": "GitHub 主页",
+          "url": "https://github.com/Diderde"
+        },
+        {
+          "label": "TTS-Hub",
+          "url": "https://github.com/Diderde/tts-hub"
+        },
+        {
+          "label": "Practice-encryption",
+          "url": "https://github.com/Diderde/Practice-encryption"
+        }
+      ]
+    }
+  ],
+  "thanks": [
+    {
+      "id": "naofu",
+      "name": "一只小脑斧",
+      "role": "FMOD 自动化构建指导",
+      "avatar": "naofu.jpg",
+      "avatarFit": "cover",
+      "avatarZoom": 1.0,
+      "thumbnailPositionY": 53,
+      "detailFit": "cover",
+      "detailPositionY": 51,
+      "bio": [
+        "《战争雷霆》语音包创作者，也是 NaoFu WT Hub 的开发者。他制作过甘城主题语音包，并开发了这款本地客户端，方便玩家自定义游戏字体、UI 图标、文本和语音。",
+        "作品参考：NaoFu WT Hub"
+      ],
+      "contributions": [
+        {
+          "title": "FMOD 自动化构建",
+          "text": "为 Vocalis Studio 的 FMOD 自动化构建提供技术指导，并编写参考代码，帮助团队将 Bank 打包接入自动化流程。"
+        }
+      ],
+      "links": [
+        {
+          "label": "NaoFu WT Hub",
+          "url": "https://naofuaini.com/"
+        },
+        {
+          "label": "哔哩哔哩主页",
+          "url": "https://space.bilibili.com/405046590"
+        },
+        {
+          "label": "WT Live 主页",
+          "url": "https://live.warthunder.com/user/199211336/"
+        }
+      ]
+    },
+    {
+      "id": "red",
+      "name": "赤风RED",
+      "role": "W.A.V.E. Remix 接入指导与源码贡献",
+      "avatar": "red.jpg",
+      "avatarFit": "cover",
+      "avatarZoom": 1.0,
+      "thumbnailPositionY": 39,
+      "detailFit": "contain",
+      "detailPositionY": 0,
+      "bio": [
+        "赤风RED，语音包大崩溃初期接触语音包创作，算半个老资历。代表作有灰烬战线系列语音包，英文W语音包（WTLive全站第17！），W.A.V.E.语音质感强化包，W.A.V.E. Remix语音包masterbank编辑工具。",
+        "此外，赤风不是狐狸，赤风是狼"
+      ],
+      "contributions": [
+        {
+          "title": "W.A.V.E. Remix 接入",
+          "text": "为 Vocalis Studio 接入 W.A.V.E. Remix 提供技术指导，并贡献相关源码，支持将该工具整合进 Vocalis Studio。"
+        }
+      ],
+      "links": [
+        {
+          "label": "哔哩哔哩主页",
+          "url": "https://space.bilibili.com/356746604"
+        },
+        {
+          "label": "GitHub 主页",
+          "url": "https://github.com/WindRF212"
+        }
+      ]
+    },
+    {
+      "id": "aimer",
+      "name": "AimerSo",
+      "role": "AimerWT 作者端适配接入指导",
+      "avatar": "aimer.jpg",
+      "avatarFit": "cover",
+      "avatarZoom": 1.0,
+      "thumbnailPositionY": 47,
+      "detailFit": "cover",
+      "detailPositionY": 48,
+      "bio": [
+        "AimerSo，《战争雷霆》社区工具开发者，开源项目 AimerWT 作者。AimerWT 几乎涵盖了玩家日常所需的各类辅助功能，从模组管理、局内辅助到战后复盘，支持语音包混搭、涂装、炮镜、任务及模型管理，提供局内聊天翻译、玩家标记与黑名单提醒、战局记录、战绩走势分析及交手排行等功能。"
+      ],
+      "contributions": [
+        {
+          "title": "AimerWT 作者端适配",
+          "text": "为 Vocalis Studio 接入 AimerWT 作者端提供适配指导，协助对接语音包成品与作者端的发布流程。"
+        }
+      ],
+      "links": [
+        {
+          "label": "哔哩哔哩主页",
+          "url": "https://space.bilibili.com/1379084732"
+        },
+        {
+          "label": "GitHub 主页",
+          "url": "https://github.com/AimerSo"
+        },
+        {
+          "label": "AimerWT 项目",
+          "url": "https://github.com/AimerSo/AimerWT"
+        }
+      ]
+    },
+    {
+      "id": "lian",
+      "name": "连樱",
+      "role": "测试、项目设计提案与多说话人指导",
+      "avatar": "lian.jpg",
+      "avatarFit": "cover",
+      "avatarZoom": 1.0,
+      "thumbnailPositionY": 43,
+      "detailFit": "cover",
+      "detailPositionY": 46,
+      "bio": [
+        "《战争雷霆》语音包创作者，擅长多语种与多角色制作，重视台词质量和角色表达。代表作包括《明日方舟》「赤刃明霄陈」粤语陆战语音包、「凯尔希」V2 中、日、英三语陆战语音包，以及覆盖陆战全事件的多角色语音包「罗德岛的铁骑」。",
+        "以及对明日方舟角色的足部有很深的见解"
+      ],
+      "contributions": [
+        {
+          "title": "功能测试",
+          "text": "参与 Vocalis Studio 的功能测试，从实际语音包制作场景反馈使用问题和改进建议。"
+        },
+        {
+          "title": "多说话人开发指导",
+          "text": "结合多角色语音包制作经验，为多说话人工作流的设计与接入提供指导。"
+        },
+        {
+          "title": "项目设计提案",
+          "text": "提出 Vocalis Studio 的项目设计构想，为功能规划与制作流程设计提供创作者视角。"
+        }
+      ],
+      "links": [
+        {
+          "label": "哔哩哔哩主页",
+          "url": "https://space.bilibili.com/454090459"
+        }
+      ]
+    },
+    {
+      "id": "chatgpt",
+      "name": "ChatGPT",
+      "role": "架构规划与代码优化",
+      "avatar": "chatgpt.png",
+      "avatarFit": "cover",
+      "avatarZoom": 1.0,
+      "thumbnailPositionY": 49,
+      "detailFit": "contain",
+      "detailPositionY": 0,
+      "bio": [
+        "ChatGPT 是 OpenAI 开发的对话式 AI 助手。用户可通过自然语言与它交流，用于构思、写作、学习、分析和编程等任务。"
+      ],
+      "contributions": [
+        {
+          "title": "程序架构规划与代码优化",
+          "text": "协助 Vocalis Studio 拆分功能模块、梳理接口与数据流；在迭代中辅助代码审查、问题定位和重构方案比较，帮助团队改善代码的可维护性与运行效率。"
+        }
+      ],
+      "links": []
+    },
+    {
+      "id": "dafeiyu",
+      "name": "大肥鱼",
+      "role": "UI、架构与交互逻辑",
+      "avatar": "dafeiyu.png",
+      "avatarFit": "contain",
+      "avatarZoom": 1.08,
+      "thumbnailPositionY": 39,
+      "detailFit": "contain",
+      "detailPositionY": 0,
+      "bio": [
+        "DeepSeek 是深度求索推出的 AI 助手。通过自然语言对话，用户可以让它辅助推理、编写代码、检索资料和分析文件。"
+      ],
+      "contributions": [
+        {
+          "title": "界面设计、前端架构与交互实现",
+          "text": "协助完成 Vocalis Studio 部分 UI 和交互逻辑的重构。相关工作纳入 Henriette-0416 提交的 PR #10，该轮改造涵盖页面结构、导航与弹窗联动、工作流状态呈现等。"
+        }
+      ],
+      "links": [],
+      "easterEgg": {
+        "title": "开发彩蛋",
+        "text": "提供了很多致命性bug并吃了一堆大白饭！！！"
+      }
+    },
+    {
+      "id": "tibo",
+      "name": "Tibo",
+      "role": "Codex 社区支持与模型迭代",
+      "avatar": "tibo.jpg",
+      "avatarFit": "cover",
+      "avatarZoom": 1.0,
+      "thumbnailPositionY": 32,
+      "detailFit": "cover",
+      "detailPositionY": 30,
+      "bio": [
+        "Codex & ChatGPT @OpenAI"
+      ],
+      "contributions": [
+        {
+          "title": "重置卡、额度重置与新模型迭代",
+          "text": "感谢 Tibo 在 Vocalis Studio 开发期间为 Codex 社区带来一次又一次的重置卡和额度重置，让我们能继续开发和测试；也感谢他与 OpenAI 团队持续推进新模型迭代。"
+        }
+      ],
+      "links": [
+        {
+          "label": "X 主页 · @thsottiaux",
+          "url": "https://x.com/thsottiaux"
+        }
+      ]
+    }
+  ]
+}

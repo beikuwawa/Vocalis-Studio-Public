@@ -1,0 +1,187 @@
+{
+  "name": "vaporwave-pastel",
+  "label": "Vaporwave Pastel",
+  "based_on": "style catalog (original token pack)",
+  "personality": "Deep violet canvas, pink to cyan gradients, big soft radii, floating glass cards. 80s future, no restraint.",
+  "palette": {
+    "bg": "#1b1035",
+    "surface": "#241442",
+    "surface_alt": "#2d1a52",
+    "elevated": "#37205f",
+    "border": "#4b2a6b",
+    "border_strong": "#6a3f92",
+    "text": "#f6e9ff",
+    "text_secondary": "#b9a3d6",
+    "text_disabled": "#6d5a8c",
+    "primary": "#ff71ce",
+    "primary_hover": "#ff8ed8",
+    "primary_pressed": "#e052ab",
+    "on_primary": "#1b1035",
+    "accent": "#01cdfe",
+    "success": "#05ffa1",
+    "warning": "#fffb96",
+    "error": "#ff5c8a",
+    "info": "#01cdfe",
+    "selection": "#43256b",
+    "hover": "rgba(255,113,206,0.10)",
+    "pressed": "rgba(255,113,206,0.18)",
+    "scrollbar": "#4b2a6b",
+    "scrollbar_hover": "#ff71ce",
+    "focus_ring": "#01cdfe",
+    "accent_gradient": [
+      "#ff71ce",
+      "#01cdfe"
+    ],
+    "glow": "#ff71ce",
+    "chart": [
+      "#ff71ce",
+      "#01cdfe",
+      "#05ffa1",
+      "#fffb96",
+      "#ff5c8a"
+    ],
+    "glass": {
+      "enabled": true,
+      "chrome": [
+        46,
+        26,
+        82,
+        232
+      ],
+      "panel": [
+        36,
+        20,
+        66,
+        220
+      ],
+      "card": [
+        52,
+        30,
+        92,
+        235
+      ],
+      "control": [
+        64,
+        38,
+        108,
+        245
+      ],
+      "border": "#6a3f92",
+      "border_strong": "#8b5cb8",
+      "highlight": [
+        255,
+        255,
+        255,
+        30
+      ]
+    }
+  },
+  "style": {
+    "shell": "tabs",
+    "card": "glass",
+    "option": "pill",
+    "transition": "push",
+    "uppercase": false,
+    "glow": true,
+    "section_tracking": 1.4,
+    "spring_period": 0.4,
+    "layout": "hero",
+    "form": "stacked",
+    "hover_lift": true,
+    "live_spectrum": true,
+    "progress": "segments"
+  },
+  "radius": {
+    "sm": 10,
+    "md": 16,
+    "lg": 24,
+    "pill": 999
+  },
+  "space": {
+    "xs": 5,
+    "sm": 9,
+    "md": 14,
+    "lg": 20,
+    "xl": 28,
+    "xxl": 40
+  },
+  "type": {
+    "family": "Segoe UI Variable Text, Microsoft YaHei UI",
+    "family_mono": "Cascadia Mono, Consolas",
+    "sizes": {
+      "micro": 11,
+      "caption": 12,
+      "body": 14,
+      "subtitle": 17,
+      "title": 22,
+      "display": 34
+    },
+    "weights": {
+      "regular": 400,
+      "semibold": 600,
+      "bold": 700
+    },
+    "tracking": {
+      "micro": 0.8,
+      "caption": 0.5,
+      "body": 0.1,
+      "subtitle": 0.4,
+      "title": 0.8,
+      "display": 1.6
+    },
+    "line_height": {
+      "heading": 1.2,
+      "body": 1.5
+    }
+  },
+  "control": {
+    "height": 36,
+    "height_sm": 30,
+    "height_lg": 44,
+    "padding_h": 14,
+    "row": 34,
+    "icon": 16,
+    "focus_ring": 2
+  },
+  "window": {
+    "titlebar": 44,
+    "sidebar": 244,
+    "sidebar_collapsed": 78,
+    "radius": 20,
+    "shadow_blur": 36
+  },
+  "motion": {
+    "fast": 150,
+    "base": 240,
+    "slow": 340,
+    "drawer": 300,
+    "easing": "OutCubic"
+  },
+  "backdrop": {
+    "base": "#130a26",
+    "noise": 8,
+    "washes": [
+      [
+        "#ff71ce",
+        70,
+        0.12,
+        0.05,
+        0.55
+      ],
+      [
+        "#01cdfe",
+        70,
+        0.9,
+        0.3,
+        0.6
+      ],
+      [
+        "#7b2ff7",
+        120,
+        0.5,
+        0.95,
+        0.6
+      ]
+    ]
+  }
+}

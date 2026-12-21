@@ -1,0 +1,142 @@
+{
+  "name": "retro-terminal",
+  "label": "Retro Terminal",
+  "based_on": "style catalog (original token pack)",
+  "personality": "Phosphor-green CRT: monospace everywhere, grainy dark background, hard corners, everything glows faintly.",
+  "palette": {
+    "bg": "#04120a",
+    "surface": "#071a10",
+    "surface_alt": "#0a2115",
+    "elevated": "#0c2818",
+    "border": "#12402a",
+    "border_strong": "#1d6b45",
+    "text": "#b9ffd6",
+    "text_secondary": "#5fbf8b",
+    "text_disabled": "#2f6b4d",
+    "primary": "#39ff14",
+    "primary_hover": "#7dff5e",
+    "primary_pressed": "#1fae08",
+    "on_primary": "#04120a",
+    "accent": "#ffb000",
+    "success": "#39ff14",
+    "warning": "#ffb000",
+    "error": "#ff5f5f",
+    "info": "#5ee7ff",
+    "selection": "#0d3a24",
+    "hover": "rgba(57,255,20,0.08)",
+    "pressed": "rgba(57,255,20,0.16)",
+    "scrollbar": "#1d6b45",
+    "scrollbar_hover": "#39ff14",
+    "focus_ring": "#39ff14",
+    "glow": "#39ff14",
+    "chart": [
+      "#39ff14",
+      "#ffb000",
+      "#5ee7ff",
+      "#ff5f5f",
+      "#b9ffd6"
+    ]
+  },
+  "style": {
+    "shell": "rail",
+    "card": "outline",
+    "option": "block",
+    "transition": "push",
+    "uppercase": true,
+    "glow": true,
+    "section_tracking": 2.6,
+    "border_width": 1,
+    "spring_period": 0.24,
+    "layout": "bento",
+    "form": "rows",
+    "hover_lift": false,
+    "live_spectrum": true,
+    "progress": "blocks"
+  },
+  "radius": {
+    "sm": 0,
+    "md": 2,
+    "lg": 2,
+    "pill": 2
+  },
+  "space": {
+    "xs": 4,
+    "sm": 6,
+    "md": 10,
+    "lg": 14,
+    "xl": 18,
+    "xxl": 24
+  },
+  "type": {
+    "family": "Cascadia Mono, Consolas, Microsoft YaHei UI",
+    "family_mono": "Cascadia Mono, Consolas",
+    "sizes": {
+      "micro": 11,
+      "caption": 12,
+      "body": 13,
+      "subtitle": 15,
+      "title": 18,
+      "display": 26
+    },
+    "weights": {
+      "regular": 400,
+      "semibold": 600,
+      "bold": 700
+    },
+    "tracking": {
+      "micro": 1.4,
+      "caption": 0.8,
+      "body": 0.3,
+      "subtitle": 0.6,
+      "title": 0.8,
+      "display": 1.2
+    },
+    "line_height": {
+      "heading": 1.2,
+      "body": 1.5
+    }
+  },
+  "control": {
+    "height": 30,
+    "height_sm": 26,
+    "height_lg": 36,
+    "padding_h": 10,
+    "row": 30,
+    "icon": 14,
+    "focus_ring": 1
+  },
+  "window": {
+    "titlebar": 38,
+    "sidebar": 92,
+    "sidebar_collapsed": 92,
+    "radius": 4,
+    "shadow_blur": 0
+  },
+  "motion": {
+    "fast": 80,
+    "base": 130,
+    "slow": 200,
+    "drawer": 160,
+    "easing": "OutCubic"
+  },
+  "backdrop": {
+    "base": "#04120a",
+    "noise": 18,
+    "washes": [
+      [
+        "#0d3a24",
+        200,
+        0.2,
+        0.0,
+        0.7
+      ],
+      [
+        "#39ff14",
+        22,
+        0.8,
+        1.0,
+        0.7
+      ]
+    ]
+  }
+}

@@ -1,0 +1,11 @@
+{
+  "repository": "lj1995/GPT-SoVITS",
+  "revision": "8f8857563c040d542de108a2c18b0425abd6c9c5",
+  "cardData": {
+    "license": "mit",
+    "pipeline_tag": "text-to-speech"
+  },
+  "readme_sha256": "343d9f4c4a52dcbb3f47b16ec9086bca7d18c2281480eeccfc1285061663482d",
+  "code_license_sha256": "8a064eada186601fc602e45feef61c6abb62246d5ae9c3764dd1fc92d946c3c6",
+  "note": "Repository model card declares MIT. Individual dependency license notices remain in the installed distributions; this record does not replace those notices."
+}

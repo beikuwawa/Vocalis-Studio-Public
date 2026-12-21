@@ -1,0 +1,122 @@
+{
+  "name": "modern-light",
+  "label": "Modern Flat Light",
+  "based_on": "MC-Oruc/PySide6-PyQt-UI-Demo + qtmodernredux APL ideas, retuned for WCAG contrast",
+  "personality": "Consumer product feel: airy white cards, soft borders, generous radius, one confident blue accent.",
+  "palette": {
+    "bg": "#f6f7f9",
+    "surface": "#ffffff",
+    "surface_alt": "#f2f4f7",
+    "elevated": "#ffffff",
+    "border": "#e3e6eb",
+    "border_strong": "#cfd4dc",
+    "text": "#161a21",
+    "text_secondary": "#5b6470",
+    "text_disabled": "#9aa2ad",
+    "primary": "#2f6bed",
+    "primary_hover": "#4a80f2",
+    "primary_pressed": "#2459c9",
+    "on_primary": "#ffffff",
+    "accent": "#7c5cff",
+    "success": "#12a150",
+    "warning": "#d98a00",
+    "error": "#e0413f",
+    "info": "#0e9ac3",
+    "selection": "#d9e5fd",
+    "hover": "rgba(22,26,33,0.045)",
+    "pressed": "rgba(22,26,33,0.09)",
+    "scrollbar": "#cfd4dc",
+    "scrollbar_hover": "#9aa2ad",
+    "focus_ring": "#2f6bed",
+    "accent_gradient": [
+      "#2f6bed",
+      "#7c5cff"
+    ],
+    "glow": "#2f6bed",
+    "chart": [
+      "#2f6bed",
+      "#7c5cff",
+      "#12a150",
+      "#d98a00",
+      "#e0413f"
+    ]
+  },
+  "radius": {
+    "sm": 6,
+    "md": 10,
+    "lg": 14,
+    "pill": 999
+  },
+  "space": {
+    "xs": 4,
+    "sm": 8,
+    "md": 14,
+    "lg": 20,
+    "xl": 28,
+    "xxl": 40
+  },
+  "type": {
+    "family": "Segoe UI Variable Text, Segoe UI",
+    "family_mono": "Cascadia Mono, Consolas",
+    "sizes": {
+      "micro": 11,
+      "caption": 12,
+      "body": 14,
+      "subtitle": 17,
+      "title": 22,
+      "display": 30
+    },
+    "weights": {
+      "regular": 400,
+      "semibold": 600,
+      "bold": 700
+    },
+    "line_height": 1.5,
+    "tracking": {
+      "micro": 0.3,
+      "caption": 0.2,
+      "body": 0.1,
+      "subtitle": 0.2,
+      "title": 0.3,
+      "display": 0.6
+    }
+  },
+  "control": {
+    "height": 38,
+    "height_sm": 30,
+    "height_lg": 46,
+    "padding_h": 14,
+    "row": 34,
+    "icon": 18,
+    "focus_ring": 2
+  },
+  "window": {
+    "titlebar": 44,
+    "sidebar": 264,
+    "sidebar_collapsed": 80,
+    "radius": 12,
+    "shadow_blur": 24
+  },
+  "motion": {
+    "fast": 130,
+    "base": 220,
+    "slow": 320,
+    "drawer": 240,
+    "easing": "OutCubic"
+  },
+  "style": {
+    "shell": "tabs",
+    "card": "float",
+    "option": "pill",
+    "transition": "push",
+    "uppercase": false,
+    "glow": false,
+    "section_tracking": 1.2,
+    "spring_period": 0.26,
+    "layout": "bento",
+    "form": "rows",
+    "hover_lift": true,
+    "live_spectrum": false,
+    "progress": "segments"
+  }
+}

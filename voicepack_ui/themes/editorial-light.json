@@ -1,0 +1,146 @@
+{
+  "name": "editorial-light",
+  "label": "Editorial Paper",
+  "based_on": "original: print-inspired layout on the Vocalis token skeleton",
+  "personality": "Warm paper, serif display type, hairline rules, lots of air, navy ink with a terracotta accent. Underlined tabs and a slide transition instead of a fade.",
+  "palette": {
+    "bg": "#f4f0e8",
+    "surface": "#fffdf8",
+    "surface_alt": "#efe9de",
+    "elevated": "#fffdf8",
+    "border": "#ddd3c2",
+    "border_strong": "#bfb29c",
+    "text": "#221f1a",
+    "text_secondary": "#6b6255",
+    "text_disabled": "#a3988a",
+    "primary": "#1f3a5f",
+    "primary_hover": "#2c4f7d",
+    "primary_pressed": "#162943",
+    "on_primary": "#fbf8f1",
+    "accent": "#b5522a",
+    "success": "#2f6b4f",
+    "warning": "#a8791f",
+    "error": "#a83232",
+    "info": "#2a5a7a",
+    "selection": "#e7dcc8",
+    "hover": "rgba(34,31,26,0.045)",
+    "pressed": "rgba(34,31,26,0.09)",
+    "scrollbar": "#c9bda9",
+    "scrollbar_hover": "#a3988a",
+    "focus_ring": "#1f3a5f",
+    "glow": "#b5522a",
+    "chart": [
+      "#1f3a5f",
+      "#b5522a",
+      "#2f6b4f",
+      "#a8791f",
+      "#a83232"
+    ]
+  },
+  "style": {
+    "shell": "tabs",
+    "card": "flat",
+    "option": "underline",
+    "transition": "slide",
+    "uppercase": false,
+    "glow": false,
+    "section_tracking": 2.0,
+    "spring_period": 0.34,
+    "layout": "column",
+    "form": "stacked",
+    "hover_lift": false,
+    "live_spectrum": false,
+    "progress": "bar"
+  },
+  "thumbnail": {
+    "font": "Georgia 40px",
+    "note": "Serif display type is the whole point of this pack"
+  },
+  "backdrop": {
+    "base": "#f4f0e8",
+    "washes": [
+      [
+        "#e8dcc6",
+        120,
+        0.1,
+        0.0,
+        0.55
+      ],
+      [
+        "#f7efe0",
+        140,
+        0.85,
+        0.25,
+        0.5
+      ]
+    ],
+    "noise": 5
+  },
+  "radius": {
+    "sm": 2,
+    "md": 2,
+    "lg": 3,
+    "pill": 2
+  },
+  "space": {
+    "xs": 5,
+    "sm": 9,
+    "md": 13,
+    "lg": 18,
+    "xl": 24,
+    "xxl": 34
+  },
+  "type": {
+    "family": "Segoe UI, Microsoft YaHei UI",
+    "family_display": "Noto Serif SC, Source Han Serif SC, Georgia",
+    "family_mono": "Consolas, Cascadia Mono",
+    "sizes": {
+      "micro": 11,
+      "caption": 12,
+      "body": 15,
+      "subtitle": 17,
+      "title": 24,
+      "display": 40
+    },
+    "weights": {
+      "regular": 400,
+      "semibold": 600,
+      "bold": 700
+    },
+    "tracking": {
+      "micro": 1.8,
+      "caption": 1.2,
+      "body": 0.1,
+      "subtitle": 0.0,
+      "title": -0.3,
+      "display": -0.6
+    },
+    "line_height": {
+      "heading": 1.15,
+      "body": 1.55
+    }
+  },
+  "control": {
+    "height": 36,
+    "height_sm": 32,
+    "height_lg": 42,
+    "padding_h": 14,
+    "row": 38,
+    "icon": 16,
+    "focus_ring": 2
+  },
+  "window": {
+    "titlebar": 48,
+    "sidebar": 260,
+    "sidebar_collapsed": 76,
+    "radius": 4,
+    "shadow_blur": 16
+  },
+  "motion": {
+    "fast": 140,
+    "base": 240,
+    "slow": 320,
+    "drawer": 260,
+    "easing": "OutCubic"
+  }
+}

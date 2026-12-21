@@ -1,0 +1,2 @@
+#pragma once
+inline constexpr char kWaveReleaseSignerSha256[] = "84DCDBE5A2DE8EFFBC06977BB0A523F4E69028F77AE7AABD1A4DF8F6BEE097DE";

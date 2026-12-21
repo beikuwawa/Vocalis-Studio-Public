@@ -1,0 +1,152 @@
+{
+  "name": "macos-light",
+  "label": "macOS Light",
+  "based_on": "qtmodernredux APL style (Robert Kist), tokens re-derived",
+  "personality": "Sidebar-with-translucency app: grouped cards, hairline separators, system blue, traffic-light buttons.",
+  "palette": {
+    "bg": "#ececee",
+    "surface": "#ffffff",
+    "surface_alt": "#f6f6f7",
+    "elevated": "#ffffff",
+    "border": "#d9d9de",
+    "border_strong": "#c2c2c9",
+    "text": "#1d1d1f",
+    "text_secondary": "#6a6a70",
+    "text_disabled": "#b0b0b6",
+    "primary": "#0a84ff",
+    "primary_hover": "#3d9bff",
+    "primary_pressed": "#0066cc",
+    "on_primary": "#001428",
+    "accent": "#5e5ce6",
+    "success": "#28a745",
+    "warning": "#e6a700",
+    "error": "#ff3b30",
+    "info": "#5ac8fa",
+    "selection": "#d6e6ff",
+    "hover": "rgba(0,0,0,0.045)",
+    "pressed": "rgba(0,0,0,0.09)",
+    "scrollbar": "#c6c6cc",
+    "scrollbar_hover": "#a3a3ab",
+    "focus_ring": "#0a84ff",
+    "chart": [
+      "#0a84ff",
+      "#5e5ce6",
+      "#28a745",
+      "#e6a700",
+      "#ff3b30"
+    ],
+    "glass": {
+      "enabled": true,
+      "chrome": [
+        246,
+        246,
+        247,
+        235
+      ],
+      "panel": [
+        250,
+        250,
+        251,
+        225
+      ],
+      "card": [
+        255,
+        255,
+        255,
+        244
+      ],
+      "control": [
+        255,
+        255,
+        255,
+        250
+      ],
+      "border": "#d9d9de",
+      "border_strong": "#c2c2c9",
+      "highlight": [
+        255,
+        255,
+        255,
+        200
+      ]
+    }
+  },
+  "radius": {
+    "sm": 5,
+    "md": 8,
+    "lg": 11,
+    "pill": 999
+  },
+  "space": {
+    "xs": 4,
+    "sm": 8,
+    "md": 14,
+    "lg": 18,
+    "xl": 26,
+    "xxl": 36
+  },
+  "type": {
+    "family": "SF Pro Text, Segoe UI",
+    "family_mono": "SF Mono, Cascadia Mono, Consolas",
+    "sizes": {
+      "micro": 11,
+      "caption": 12,
+      "body": 13,
+      "subtitle": 16,
+      "title": 21,
+      "display": 28
+    },
+    "weights": {
+      "regular": 400,
+      "semibold": 600,
+      "bold": 700
+    },
+    "line_height": 1.45,
+    "tracking": {
+      "micro": 0.1,
+      "caption": 0.0,
+      "body": 0.0,
+      "subtitle": -0.1,
+      "title": -0.2,
+      "display": -0.2
+    }
+  },
+  "control": {
+    "height": 30,
+    "height_sm": 26,
+    "height_lg": 38,
+    "padding_h": 12,
+    "row": 28,
+    "icon": 16,
+    "focus_ring": 3
+  },
+  "window": {
+    "titlebar": 38,
+    "sidebar": 228,
+    "sidebar_collapsed": 72,
+    "radius": 10,
+    "shadow_blur": 30
+  },
+  "motion": {
+    "fast": 140,
+    "base": 180,
+    "slow": 280,
+    "drawer": 220,
+    "easing": "OutCubic"
+  },
+  "style": {
+    "shell": "tabs",
+    "card": "glass",
+    "option": "underline",
+    "transition": "fade",
+    "uppercase": false,
+    "glow": false,
+    "section_tracking": 1.0,
+    "spring_period": 0.3,
+    "layout": "column",
+    "form": "rows",
+    "hover_lift": true,
+    "live_spectrum": false,
+    "progress": "bar"
+  }
+}

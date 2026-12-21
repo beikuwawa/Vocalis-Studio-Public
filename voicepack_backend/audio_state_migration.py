@@ -1,0 +1,176 @@
+"""Activate project audio storage once and support latest-state rollback."""
+
+import argparse
+from contextlib import closing
+from pathlib import Path
+import shutil
+import sqlite3
+from tempfile import mkstemp
+import os
+import uuid
+
+from . import audio_state
+from .air_voicepack import air_lyrics_path, merge_air_document, split_air_document
+from .project_access import migration_barrier
+from .project_paths import project_record, read_project_descriptor
+from .storage import (_write_json_unlocked, AUDIO_TRACK_INDEX_BYTES,
+                      read_audio_track_index, read_json)
+
+
+_FILES = {
+    "tracks": "audio_tracks.json",
+    "preparations": "audio_preparations.json",
+    "land": "land_voicepack.json",
+    "air": "air_voicepack.json",
+}
+
+
+def _legacy_documents(project, descriptor):
+    from .air_voicepack import load_air_store
+    from .land_voicepack import _empty, land_lyrics_path, split_land_document
+
+    documents = {}
+    lyrics = {}
+    for namespace, name in _FILES.items():
+        path = project_record(project, name)
+        if not path.exists():
+            if namespace == "land" and descriptor["category"] == "land":
+                document = _empty(descriptor["project_id"])
+            elif namespace == "air" and descriptor["category"] == "air":
+                document = load_air_store(project)
+                document["project_id"] = descriptor["project_id"]
+            else:
+                document = None
+        else:
+            document = read_audio_track_index(path) if namespace == "tracks" else read_json(path)
+        if document is None:
+            documents[namespace] = ({"schema_version": 1, "revision": 0}
+                                    if namespace in ("tracks", "preparations") else {})
+        elif namespace == "land":
+            lyrics[land_lyrics_path(project)], documents[namespace] = split_land_document(document)
+        elif namespace == "air":
+            lyrics[air_lyrics_path(project)], documents[namespace] = split_air_document(document)
+        else:
+            documents[namespace] = document
+        for name in audio_state.COLLECTIONS[namespace]:
+            if not isinstance(documents[namespace].setdefault(name, {}), dict):
+                raise ValueError("项目音轨记录无法迁移：" + namespace + "." + name)
+    return documents, lyrics
+
+
+def _report(documents):
+    return {namespace: {name: len(value[name]) for name in audio_state.COLLECTIONS[namespace]}
+            for namespace, value in documents.items()}
+
+
+def ensure(project):
+    """Only on creation or confirmed opening, never for catalog/preview reads."""
+    if not audio_state.enabled(project):
+        try:
+            migrate(project)
+        except sqlite3.Error as exc:
+            raise audio_state.AudioStateError(f"音轨数据库初始化失败：{exc}") from exc
+
+
+def migrate(project):
+    """Build and verify a private DB before making it authoritative."""
+    project = Path(project).resolve(strict=True)
+    descriptor = read_project_descriptor(project)
+    if not descriptor.get("project_id"):
+        from .project_paths import project_identity
+        descriptor["project_id"] = project_identity(project, descriptor)
+    path = audio_state.database_path(project)
+    marker = audio_state.activation_path(path)
+    with migration_barrier(project, "audio-sqlite-" + uuid.uuid4().hex):
+        if audio_state.enabled(project):
+            raise ValueError("项目音轨数据库已启用：" + str(path))
+        documents, lyrics = _legacy_documents(project, descriptor)
+        documents["project"] = {"project_id": descriptor["project_id"]}
+        path.parent.mkdir(parents=True, exist_ok=True)
+        fd, name = mkstemp(dir=path.parent, prefix=".audio-state-", suffix=".sqlite")
+        os.close(fd)
+        staged = Path(name)
+        written = []
+        try:
+            with closing(audio_state.create_database(staged)) as db:
+                db.execute("BEGIN")
+                for namespace, document in documents.items():
+                    audio_state.write_document(db, namespace, document)
+                db.commit()
+                if db.execute("PRAGMA quick_check").fetchall() != [("ok",)]:
+                    raise ValueError("项目音轨数据库校验失败")
+                for namespace, document in documents.items():
+                    if audio_state.read_document(db, namespace) != document:
+                        raise ValueError("项目音轨迁移回读不一致：" + namespace)
+            for destination, document in lyrics.items():
+                if destination.exists():
+                    raise FileExistsError("台词快照已存在，未覆盖：" + str(destination))
+                _write_json_unlocked(destination, document)
+                written.append(destination)
+                if read_json(destination) != document:
+                    raise ValueError("台词快照回读不一致：" + str(destination))
+            marker.touch(exist_ok=False)
+            written.append(marker)
+            staged.replace(path)
+        except BaseException:
+            for created in reversed(written):
+                created.unlink()
+            raise
+        finally:
+            staged.unlink(missing_ok=True)
+    return _report(documents)
+
+
+def rollback(project):
+    """Publish JSON from the newest DB state, preserving the pre-migration originals."""
+    from .land_voicepack import land_lyrics_path, merge_land_document
+
+    project = Path(project).resolve(strict=True)
+    path = audio_state.database_path(project)
+    with migration_barrier(project, "audio-json-" + uuid.uuid4().hex):
+        if not audio_state.enabled(project):
+            raise ValueError("项目音轨数据库尚未启用")
+        documents = {namespace: audio_state.read_index(project, namespace) for namespace in _FILES}
+        archive = path.parent / (".audio-state-rollback-" + uuid.uuid4().hex)
+        archive.mkdir()
+        for namespace, merge, lyrics in (
+                ("air", merge_air_document, air_lyrics_path(project)),
+                ("land", merge_land_document, land_lyrics_path(project))):
+            if lyrics.is_file():
+                documents[namespace] = merge(read_json(lyrics), documents[namespace])
+            else:
+                if any(documents[namespace].get(name) for name in audio_state.COLLECTIONS[namespace]):
+                    raise ValueError("缺少项目台词记录：" + str(lyrics))
+                del documents[namespace]
+        for namespace, document in documents.items():
+            destination = project_record(project, _FILES[namespace])
+            if destination.exists():
+                shutil.copyfile(destination, archive / destination.name)
+            _write_json_unlocked(destination, document,
+                                 limit=AUDIO_TRACK_INDEX_BYTES if namespace == "tracks" else None)
+            read = read_audio_track_index if namespace == "tracks" else read_json
+            if read(destination) != document:
+                raise ValueError("最新兼容快照回读不一致：" + str(destination))
+        marker = audio_state.activation_path(path)
+        marker.unlink(missing_ok=True)
+        try:
+            path.replace(archive / path.name)
+        except OSError:
+            marker.touch(exist_ok=True)
+            raise
+        for lyrics in (air_lyrics_path(project), land_lyrics_path(project)):
+            if lyrics.is_file():
+                lyrics.replace(archive / lyrics.name)
+    return str(archive)
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("operation", choices=("migrate", "rollback"))
+    parser.add_argument("project", type=Path)
+    args = parser.parse_args()
+    print((migrate if args.operation == "migrate" else rollback)(args.project))
+
+
+if __name__ == "__main__":
+    main()

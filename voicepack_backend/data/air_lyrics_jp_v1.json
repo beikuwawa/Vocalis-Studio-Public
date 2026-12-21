@@ -1,0 +1,342 @@
+{
+  "schema_version": 1,
+  "template_id": "VocalisStudio.AirLyrics.JP",
+  "template_version": 1,
+  "language": "jp",
+  "entries_sha256": "a6ea4bba759cb3df2fac6c23dae8d334295fe45651b15a48f78ec0ed176052b9",
+  "source": {
+    "filename": "牢贝 空战 ver1.4.xlsx",
+    "sheet": "Sheet1",
+    "text_column": "G",
+    "sha256": "da109fa082f95ad8b9a315dcf42874fbe471d29fb2fa0fa283955779d2680035",
+    "review_basis": "用户确认正文选择及2026-10-12验收65项按触发键一致；2026-10-14再次核对独立补充标识",
+    "generation_text_only": true
+  },
+  "entries": [
+    {
+      "trigger_id": "vws_ahead",
+      "filename": "vws_ahead.wav",
+      "text": "12時方向"
+    },
+    {
+      "trigger_id": "vws_airbrake",
+      "filename": "vws_airbrake.wav",
+      "text": "減速板を展開"
+    },
+    {
+      "trigger_id": "vws_altitude",
+      "filename": "vws_altitude.wav",
+      "text": "高度に注意"
+    },
+    {
+      "trigger_id": "vws_attack_air",
+      "filename": "vws_attack_air.wav",
+      "text": "空中レーダー警報"
+    },
+    {
+      "trigger_id": "vws_attack_gepard",
+      "filename": "vws_attack_gepard.wav",
+      "text": "自走高射砲に警戒"
+    },
+    {
+      "trigger_id": "vws_attack_sam",
+      "filename": "vws_attack_sam.wav",
+      "text": "地対空ミサイルに警戒"
+    },
+    {
+      "trigger_id": "vws_attack_stinger",
+      "filename": "vws_attack_stinger.wav",
+      "text": "携帯型地対空ミサイルに警戒"
+    },
+    {
+      "trigger_id": "vws_behind",
+      "filename": "vws_behind.wav",
+      "text": "6時方向"
+    },
+    {
+      "trigger_id": "vws_bingo",
+      "filename": "vws_bingo.wav",
+      "text": "ビンゴ"
+    },
+    {
+      "trigger_id": "vws_caution",
+      "filename": "vws_caution.wav",
+      "text": "注意"
+    },
+    {
+      "trigger_id": "vws_chaff_flare",
+      "filename": "vws_chaff_flare.wav",
+      "text": "チャフフレア"
+    },
+    {
+      "trigger_id": "vws_chaff_flare_low",
+      "filename": "vws_chaff_flare_low.wav",
+      "text": "フレア残量少"
+    },
+    {
+      "trigger_id": "vws_check_fuel",
+      "filename": "vws_check_fuel.wav",
+      "text": "燃料を確認"
+    },
+    {
+      "trigger_id": "vws_check_gear",
+      "filename": "vws_check_gear.wav",
+      "text": "着陸脚が未収納"
+    },
+    {
+      "trigger_id": "vws_check_mech",
+      "filename": "vws_check_mech.wav",
+      "text": "フラップ点検"
+    },
+    {
+      "trigger_id": "vws_counter",
+      "filename": "vws_counter.wav",
+      "text": "対処措置"
+    },
+    {
+      "trigger_id": "vws_critical_altitude",
+      "filename": "vws_critical_altitude.wav",
+      "text": "最大高度"
+    },
+    {
+      "trigger_id": "vws_critical_angle",
+      "filename": "vws_critical_angle.wav",
+      "text": "最大迎角"
+    },
+    {
+      "trigger_id": "vws_critical_engine_vibration",
+      "filename": "vws_critical_engine_vibration.wav",
+      "text": "エンジン振動異常"
+    },
+    {
+      "trigger_id": "vws_critical_left_engine_vibration",
+      "filename": "vws_critical_left_engine_vibration.wav",
+      "text": "左エンジンがストール"
+    },
+    {
+      "trigger_id": "vws_critical_right_engine_vibration",
+      "filename": "vws_critical_right_engine_vibration.wav",
+      "text": "右エンジンがストール"
+    },
+    {
+      "trigger_id": "vws_critical_speed",
+      "filename": "vws_critical_speed.wav",
+      "text": "限界速度"
+    },
+    {
+      "trigger_id": "vws_dangerous_close",
+      "filename": "vws_dangerous_close.wav",
+      "text": "危険距離"
+    },
+    {
+      "trigger_id": "vws_dangerous_vibration",
+      "filename": "vws_dangerous_vibration.wav",
+      "text": "危険振幅"
+    },
+    {
+      "trigger_id": "vws_decrease_engine_rpm",
+      "filename": "vws_decrease_engine_rpm.wav",
+      "text": "エンジン回転数を下げろ"
+    },
+    {
+      "trigger_id": "vws_decrease_left_engine_rpm",
+      "filename": "vws_decrease_left_engine_rpm.wav",
+      "text": "左エンジンの回転数を下げろ"
+    },
+    {
+      "trigger_id": "vws_decrease_right_engine_rpm",
+      "filename": "vws_decrease_right_engine_rpm.wav",
+      "text": "右エンジンの回転数を下げろ"
+    },
+    {
+      "trigger_id": "vws_eject",
+      "filename": "vws_eject.wav",
+      "text": "緊急脱出"
+    },
+    {
+      "trigger_id": "vws_engine_failure",
+      "filename": "vws_engine_failure.wav",
+      "text": "エンジン故障"
+    },
+    {
+      "trigger_id": "vws_engine_fire",
+      "filename": "vws_engine_fire.wav",
+      "text": "エンジン火災発生"
+    },
+    {
+      "trigger_id": "vws_engine_fire_left",
+      "filename": "vws_engine_fire_left.wav",
+      "text": "左エンジン火災発生"
+    },
+    {
+      "trigger_id": "vws_engine_fire_right",
+      "filename": "vws_engine_fire_right.wav",
+      "text": "右エンジン火災発生"
+    },
+    {
+      "trigger_id": "vws_engine_overheat",
+      "filename": "vws_engine_overheat.wav",
+      "text": "エンジン過熱"
+    },
+    {
+      "trigger_id": "vws_fire",
+      "filename": "vws_fire.wav",
+      "text": "火災警報"
+    },
+    {
+      "trigger_id": "vws_fuel_low",
+      "filename": "vws_fuel_low.wav",
+      "text": "燃料残量低下"
+    },
+    {
+      "trigger_id": "vws_gear_down",
+      "filename": "vws_gear_down.wav",
+      "text": "着陸脚を展開"
+    },
+    {
+      "trigger_id": "vws_generator_failure",
+      "filename": "vws_generator_failure.wav",
+      "text": "発電機故障"
+    },
+    {
+      "trigger_id": "vws_high",
+      "filename": "vws_high.wav",
+      "text": "高い"
+    },
+    {
+      "trigger_id": "vws_hydrosystem_failure",
+      "filename": "vws_hydrosystem_failure.wav",
+      "text": "油圧システムの故障"
+    },
+    {
+      "trigger_id": "vws_increase_engine_rpm",
+      "filename": "vws_increase_engine_rpm.wav",
+      "text": "エンジン回転数を上げろ"
+    },
+    {
+      "trigger_id": "vws_jammer",
+      "filename": "vws_jammer.wav",
+      "text": "妨害物質散布"
+    },
+    {
+      "trigger_id": "vws_left",
+      "filename": "vws_left.wav",
+      "text": "9時方向"
+    },
+    {
+      "trigger_id": "vws_left_engine_failure",
+      "filename": "vws_left_engine_failure.wav",
+      "text": "左エンジン故障"
+    },
+    {
+      "trigger_id": "vws_left_engine_overheat",
+      "filename": "vws_left_engine_overheat.wav",
+      "text": "左エンジン過熱"
+    },
+    {
+      "trigger_id": "vws_left_generator_failure",
+      "filename": "vws_left_generator_failure.wav",
+      "text": "左発電機故障"
+    },
+    {
+      "trigger_id": "vws_lock",
+      "filename": "vws_lock.wav",
+      "text": "ロックオン"
+    },
+    {
+      "trigger_id": "vws_lock_cockpit",
+      "filename": "vws_lock_cockpit.wav",
+      "text": "キャノピーロックせよ"
+    },
+    {
+      "trigger_id": "vws_low",
+      "filename": "vws_low.wav",
+      "text": "低い"
+    },
+    {
+      "trigger_id": "vws_main_gearbox_failure",
+      "filename": "vws_main_gearbox_failure.wav",
+      "text": "主減速機故障"
+    },
+    {
+      "trigger_id": "vws_missile",
+      "filename": "vws_missile.wav",
+      "text": "ミサイル"
+    },
+    {
+      "trigger_id": "vws_missile_launch",
+      "filename": "vws_missile_launch.wav",
+      "text": "ミサイル発射"
+    },
+    {
+      "trigger_id": "vws_out",
+      "filename": "vws_out.wav",
+      "text": "使い切った"
+    },
+    {
+      "trigger_id": "vws_over_g",
+      "filename": "vws_over_g.wav",
+      "text": "G過負荷"
+    },
+    {
+      "trigger_id": "vws_pull_up",
+      "filename": "vws_pull_up.wav",
+      "text": "プルアップ"
+    },
+    {
+      "trigger_id": "vws_right",
+      "filename": "vws_right.wav",
+      "text": "3時方向"
+    },
+    {
+      "trigger_id": "vws_right_engine_failure",
+      "filename": "vws_right_engine_failure.wav",
+      "text": "右エンジン故障"
+    },
+    {
+      "trigger_id": "vws_right_engine_overheat",
+      "filename": "vws_right_engine_overheat.wav",
+      "text": "右エンジン過熱"
+    },
+    {
+      "trigger_id": "vws_right_generator_failure",
+      "filename": "vws_right_generator_failure.wav",
+      "text": "右発電機故障"
+    },
+    {
+      "trigger_id": "vws_roll_left",
+      "filename": "vws_roll_left.wav",
+      "text": "左へロール"
+    },
+    {
+      "trigger_id": "vws_roll_right",
+      "filename": "vws_roll_right.wav",
+      "text": "右へロール"
+    },
+    {
+      "trigger_id": "vws_tailrotor_gearbox_failure",
+      "filename": "vws_tailrotor_gearbox_failure.wav",
+      "text": "テールローター故障"
+    },
+    {
+      "trigger_id": "vws_warning",
+      "filename": "vws_warning.wav",
+      "text": "警告"
+    },
+    {
+      "trigger_id": "radar_lock",
+      "filename": "radar_lock.wav",
+      "text": "敵機ロックオン"
+    },
+    {
+      "trigger_id": "missile_launch",
+      "filename": "missile_launch.wav",
+      "text": "ミサイル接近！"
+    },
+    {
+      "trigger_id": "vws_low_consumables",
+      "filename": "vws_low_consumables.wav",
+      "text": "低高度警報"
+    }
+  ]
+}

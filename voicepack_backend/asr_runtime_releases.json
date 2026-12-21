@@ -1,0 +1,150 @@
+{
+  "schema_version": 1,
+  "releases": [
+    {
+      "version": "2026-11-28",
+      "archive_sha256": "38a59043e8f5329e52e3e6e2167040b3cec34e5edb45f82451571e7eec4e3396",
+      "archive_bytes": 460760469,
+      "manifest_sha256": "72446d664ea47534ac46c95ebc2fd7d49fc4a64069024f0764467a5e6a67ec7f",
+      "engines": [
+        "faster_whisper",
+        "funasr"
+      ],
+      "expanded_bytes": 1761911216
+    },
+    {
+      "component": "asr_package",
+      "version": "2026-12-07",
+      "engines": [
+        "faster_whisper"
+      ],
+      "model": {
+        "model_size": "large-v3",
+        "revision": "edaa852ec7e145841d8ffdb056a99866b5f0a478",
+        "model_path": "models/faster-whisper-large-v3",
+        "required_files": [
+          "models/faster-whisper-large-v3/model.bin",
+          "models/faster-whisper-large-v3/config.json",
+          "models/faster-whisper-large-v3/tokenizer.json",
+          "models/faster-whisper-large-v3/vocabulary.json",
+          "models/faster-whisper-large-v3/preprocessor_config.json"
+        ]
+      },
+      "archive_sha256": "9ad43612436ba759deccbb5c49c079ad0ba181c6ad51299a5f98948bbd3f80db",
+      "archive_bytes": 3304286987,
+      "manifest_sha256": "dfd10b06e73d6807858668fa09481b5d60066fdea2f63a951466f573c52635f4",
+      "expanded_bytes": 3668378009
+    },
+    {
+      "component": "asr_package",
+      "version": "2026-12-07",
+      "engines": [
+        "funasr"
+      ],
+      "model": {
+        "model_size": "large",
+        "revision": "v2.0.4",
+        "model_path": "models/speech_paraformer-large_asr_nat-zh-cn-16k-common-vocab8404-pytorch",
+        "vad_path": "models/speech_fsmn_vad_zh-cn-16k-common-pytorch",
+        "punc_path": "models/punc_ct-transformer_zh-cn-common-vocab272727-pytorch",
+        "required_files": [
+          "models/speech_paraformer-large_asr_nat-zh-cn-16k-common-vocab8404-pytorch/am.mvn",
+          "models/speech_paraformer-large_asr_nat-zh-cn-16k-common-vocab8404-pytorch/config.yaml",
+          "models/speech_paraformer-large_asr_nat-zh-cn-16k-common-vocab8404-pytorch/configuration.json",
+          "models/speech_paraformer-large_asr_nat-zh-cn-16k-common-vocab8404-pytorch/model.pt",
+          "models/speech_paraformer-large_asr_nat-zh-cn-16k-common-vocab8404-pytorch/seg_dict",
+          "models/speech_paraformer-large_asr_nat-zh-cn-16k-common-vocab8404-pytorch/tokens.json",
+          "models/speech_fsmn_vad_zh-cn-16k-common-pytorch/am.mvn",
+          "models/speech_fsmn_vad_zh-cn-16k-common-pytorch/config.yaml",
+          "models/speech_fsmn_vad_zh-cn-16k-common-pytorch/configuration.json",
+          "models/speech_fsmn_vad_zh-cn-16k-common-pytorch/model.pt",
+          "models/punc_ct-transformer_zh-cn-common-vocab272727-pytorch/config.yaml",
+          "models/punc_ct-transformer_zh-cn-common-vocab272727-pytorch/configuration.json",
+          "models/punc_ct-transformer_zh-cn-common-vocab272727-pytorch/model.pt",
+          "models/punc_ct-transformer_zh-cn-common-vocab272727-pytorch/tokens.json"
+        ]
+      },
+      "archive_sha256": "d2a8c0676de99621072d1ddebc0f9cde5ac9361f00337100e8fa3c86788c3392",
+      "archive_bytes": 1615388152,
+      "manifest_sha256": "610466543c5f83047f2b5abe64a99896c0566134539acb0df8faa8fb5c1a1310",
+      "expanded_bytes": 2882914229
+    },
+    {
+      "component": "asr_package",
+      "engines": [
+        "qwen_asr"
+      ],
+      "version": "2026-12-07",
+      "model": {
+        "model_size": "Qwen3-ASR-0.6B",
+        "revision": "5eb144179a02acc5e5ba31e748d22b0cf3e303b0",
+        "model_path": "models/Qwen3-ASR-0.6B",
+        "required_files": [
+          "models/Qwen3-ASR-0.6B/config.json",
+          "models/Qwen3-ASR-0.6B/preprocessor_config.json",
+          "models/Qwen3-ASR-0.6B/model.safetensors",
+          "models/Qwen3-ASR-0.6B/tokenizer_config.json",
+          "models/Qwen3-ASR-0.6B/vocab.json",
+          "models/Qwen3-ASR-0.6B/merges.txt",
+          "models/Qwen3-ASR-0.6B/generation_config.json",
+          "models/Qwen3-ASR-0.6B/chat_template.json"
+        ]
+      },
+      "archive_sha256": "25f43e865e0b3d4ce513d275562d82c4019eb3c231b5a82ebb80b5f13e09171b",
+      "archive_bytes": 2324470345,
+      "manifest_sha256": "242cc9f5c925564e9a08341610e194f103f04265a019bfc3ec73c1c07e9dadab",
+      "expanded_bytes": 3612267299
+    },
+    {
+      "component": "asr_package",
+      "engines": [
+        "qwen_asr"
+      ],
+      "version": "2026-12-07",
+      "model": {
+        "model_size": "Qwen3-ASR-0.6B",
+        "revision": "5eb144179a02acc5e5ba31e748d22b0cf3e303b0",
+        "model_path": "models/Qwen3-ASR-0.6B",
+        "required_files": [
+          "models/Qwen3-ASR-0.6B/config.json",
+          "models/Qwen3-ASR-0.6B/preprocessor_config.json",
+          "models/Qwen3-ASR-0.6B/model.safetensors",
+          "models/Qwen3-ASR-0.6B/tokenizer_config.json",
+          "models/Qwen3-ASR-0.6B/vocab.json",
+          "models/Qwen3-ASR-0.6B/merges.txt",
+          "models/Qwen3-ASR-0.6B/generation_config.json",
+          "models/Qwen3-ASR-0.6B/chat_template.json"
+        ]
+      },
+      "variant": "cuda",
+      "archive_sha256": "ca840337e61195709203a76594ec4f0447a13dc55e6c3fd3491bdbdd808d18ad",
+      "archive_bytes": 5555447858,
+      "manifest_sha256": "0a3dad63f23277fb215dfe843e2bb08eb61e75f88aee5f710631ea3b5522c8f5",
+      "expanded_bytes": 8326370947
+    },
+    {
+      "component": "asr_package",
+      "version": "2026-12-08",
+      "engines": [
+        "faster_whisper"
+      ],
+      "model": {
+        "model_size": "large-v3",
+        "revision": "edaa852ec7e145841d8ffdb056a99866b5f0a478",
+        "model_path": "models/faster-whisper-large-v3",
+        "required_files": [
+          "models/faster-whisper-large-v3/model.bin",
+          "models/faster-whisper-large-v3/config.json",
+          "models/faster-whisper-large-v3/tokenizer.json",
+          "models/faster-whisper-large-v3/vocabulary.json",
+          "models/faster-whisper-large-v3/preprocessor_config.json"
+        ]
+      },
+      "variant": "cuda",
+      "archive_sha256": "5abef925e7e52bd78f162d768292a3ec2f0d033575a04edf259291405e688aa2",
+      "archive_bytes": 4704232530,
+      "manifest_sha256": "efc85bfa24f0644c5dc96e384d302d47d468a9d74c530834f03b6b96d25af1df",
+      "expanded_bytes": 5709133055
+    }
+  ]
+}

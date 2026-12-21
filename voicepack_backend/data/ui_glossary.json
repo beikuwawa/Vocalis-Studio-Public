@@ -1,0 +1,30 @@
+{
+  "schema_version": 1,
+  "terms": [
+    {"zh_CN": "项目", "en": "Project", "ja": "プロジェクト"},
+    {"zh_CN": "任务", "en": "Task", "ja": "タスク"},
+    {"zh_CN": "保存", "en": "Save", "ja": "保存"},
+    {"zh_CN": "导出", "en": "Export", "ja": "書き出し"},
+    {"zh_CN": "生成", "en": "Generate", "ja": "生成"},
+    {"zh_CN": "重新生成", "en": "Regenerate", "ja": "再生成"},
+    {"zh_CN": "训练", "en": "Training", "ja": "学習"},
+    {"zh_CN": "推理", "en": "Inference", "ja": "推論"},
+    {"zh_CN": "参考音频", "en": "Reference audio", "ja": "参照音声"},
+    {"zh_CN": "生成音频", "en": "Generated audio", "ja": "生成音声"},
+    {"zh_CN": "音轨", "en": "Track", "ja": "トラック"},
+    {"zh_CN": "语音包", "en": "Voice pack", "ja": "ボイスパック"},
+    {"zh_CN": "说话人", "en": "Speaker", "ja": "話者"},
+    {"zh_CN": "界面语言", "en": "Interface language", "ja": "表示言語"},
+    {"zh_CN": "制作语种", "en": "Production language", "ja": "制作言語"},
+    {"zh_CN": "台词", "en": "Script", "ja": "台詞"},
+    {"zh_CN": "响度统一", "en": "Loudness normalization", "ja": "ラウドネス正規化"},
+    {"zh_CN": "真峰值", "en": "True peak", "ja": "トゥルーピーク"},
+    {"zh_CN": "限制器", "en": "Limiter", "ja": "リミッター"},
+    {"zh_CN": "空战", "en": "Air Battle", "ja": "空戦"},
+    {"zh_CN": "陆战", "en": "Ground Battle", "ja": "陸戦"},
+    {"zh_CN": "关闭（窗口）", "en": "Close", "ja": "閉じる"},
+    {"zh_CN": "未开启（开关）", "en": "Off", "ja": "オフ"}
+  ],
+  "unchanged_technical_names": ["GPT", "SoVITS", "GSV", "ASR", "WAV", "LUFS", "dBTP", "CUDA", "FP16", "BF16", "FP32"],
+  "review": "Offline authored translations; full native-speaker proofreading is pending."
+}

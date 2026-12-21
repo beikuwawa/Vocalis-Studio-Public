@@ -1,0 +1,44 @@
+# Core V5 Dev/Turbo synthesis + required dataset preparation + LoRA/GPT training.
+# No UVR, denoiser or standalone audio slicer dependency is installed here.
+# librosa/resampy/soundfile/ffmpeg-python remain shared decoding/training needs.
+# The V4 / Pro Plus runtime is independently retained; Torch pins are unchanged.
+# Based on official a3035089 Windows CPython 3.12/cu128 constraints.
+# Torch pair installed independently from the official PyTorch cu128 index.
+numpy==1.26.4
+scipy>=1.12,<2
+librosa==0.10.2
+resampy>=0.4.2,<0.5
+numba>=0.59,<1
+setuptools>=80,<81
+pytorch-lightning==2.4.0
+transformers==4.51.3
+peft==0.14.0
+torchmetrics>=1.4,<1.6
+tensorboard>=2.16,<3
+einops>=0.8,<1
+soundfile>=0.12.1,<1
+ffmpeg-python>=0.2,<1
+matplotlib>=3.8,<4
+pandas>=2.2,<3
+requests>=2.32,<3
+tqdm>=4.66,<5
+onnxruntime-gpu==1.19.2
+cn2an>=0.5.23,<1
+pypinyin>=0.53,<1
+pyopenjtalk @ https://huggingface.co/lj1995/GPT-SoVITS-windows-package/resolve/f4121685cb6ba616d618607ddaf940d233e79953/wheels/cu128/pyopenjtalk-0.4.1-cp312-cp312-win_amd64.whl
+g2p_en>=2.1,<3
+sentencepiece>=0.2,<1
+chardet>=5,<6
+PyYAML>=6,<7
+psutil>=6,<8
+jieba-fast @ https://huggingface.co/lj1995/GPT-SoVITS-windows-package/resolve/f4121685cb6ba616d618607ddaf940d233e79953/wheels/cu128/jieba_fast-0.53-cp312-cp312-win_amd64.whl
+jieba>=0.42,<1
+split-lang>=2,<3
+fast_langdetect>=0.3.1,<1
+wordsegment>=1.3,<2
+rotary-embedding-torch>=0.8,<1
+x-transformers>=1.42,<2
+ToJyutping>=3,<4
+g2pk2>=0.0.3,<1
+ko_pron>=1.3,<2
+opencc>=1.1.9,<2

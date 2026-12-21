@@ -1,0 +1,167 @@
+{
+  "name": "neon-noir",
+  "label": "Neon Noir",
+  "based_on": "MC-Oruc Neon/Amoled themes + PyDracula sidebar, rebuilt as a style pack",
+  "personality": "Near-black arcade console. Neon cyan + magenta, square corners, mono numerals, uppercase micro labels, everything glows a little. Dense and technical.",
+  "palette": {
+    "bg": "#05060a",
+    "surface": "#0b0e15",
+    "surface_alt": "#0f1420",
+    "elevated": "#131a28",
+    "border": "#1d2637",
+    "border_strong": "#2f4258",
+    "text": "#e8f3ff",
+    "text_secondary": "#7f95ad",
+    "text_disabled": "#465467",
+    "primary": "#22d3ee",
+    "primary_hover": "#67e8f9",
+    "primary_pressed": "#0891b2",
+    "on_primary": "#03141a",
+    "accent": "#f472b6",
+    "accent_tint": "#332030",
+    "success": "#34d399",
+    "warning": "#fbbf24",
+    "error": "#fb7185",
+    "info": "#60a5fa",
+    "selection": "#0b3d47",
+    "hover": "rgba(34,211,238,0.08)",
+    "pressed": "rgba(34,211,238,0.16)",
+    "scrollbar": "#1d2637",
+    "scrollbar_hover": "#2f4258",
+    "focus_ring": "#22d3ee",
+    "accent_gradient": [
+      "#22d3ee",
+      "#f472b6"
+    ],
+    "glow": "#22d3ee",
+    "chart": [
+      "#22d3ee",
+      "#f472b6",
+      "#34d399",
+      "#fbbf24",
+      "#fb7185"
+    ],
+    "failure": "#fb7185",
+    "failure_tint": "#3a1a24",
+    "failure_border": "#6e2c3d",
+    "warning_badge_bg": "#3d2f14",
+    "warning_badge_text": "#fbbf24",
+    "stage_chip": "#10313a",
+    "stage_selected": "#22d3ee",
+    "primary_warm": "#fbbf24",
+    "primary_warm_hover": "#fcd34d",
+    "primary_warm_pressed": "#b45309",
+    "primary_warm_border": "#b45309",
+    "primary_warm_text": "#03141a",
+    "shadow_color": "#000000"
+  },
+  "style": {
+    "shell": "rail",
+    "card": "outline",
+    "option": "snap",
+    "transition": "wipe",
+    "uppercase": true,
+    "glow": true,
+    "section_tracking": 2.2,
+    "border_width": 1,
+    "spring_period": 0.3,
+    "layout": "console",
+    "form": "rows",
+    "hover_lift": false,
+    "live_spectrum": true,
+    "progress": "ticks"
+  },
+  "backdrop": {
+    "base": "#05060a",
+    "washes": [
+      [
+        "#0b3d47",
+        210,
+        0.1,
+        0.05,
+        0.6
+      ],
+      [
+        "#3b0d2a",
+        170,
+        0.95,
+        0.55,
+        0.55
+      ],
+      [
+        "#22d3ee",
+        26,
+        0.5,
+        0.95,
+        0.6
+      ]
+    ],
+    "noise": 14
+  },
+  "radius": {
+    "sm": 2,
+    "md": 3,
+    "lg": 5,
+    "pill": 3
+  },
+  "space": {
+    "xs": 4,
+    "sm": 6,
+    "md": 10,
+    "lg": 14,
+    "xl": 20,
+    "xxl": 28
+  },
+  "type": {
+    "family": "Segoe UI Variable Text, Segoe UI",
+    "family_mono": "Cascadia Mono, Consolas",
+    "sizes": {
+      "micro": 10,
+      "caption": 11,
+      "body": 13,
+      "subtitle": 15,
+      "title": 19,
+      "display": 30
+    },
+    "weights": {
+      "regular": 400,
+      "semibold": 600,
+      "bold": 700
+    },
+    "tracking": {
+      "micro": 1.6,
+      "caption": 1.1,
+      "body": 0.2,
+      "subtitle": 0.9,
+      "title": 1.3,
+      "display": 2.6
+    },
+    "line_height": {
+      "heading": 1.2,
+      "body": 1.45
+    }
+  },
+  "control": {
+    "height": 30,
+    "height_sm": 26,
+    "height_lg": 38,
+    "padding_h": 10,
+    "row": 30,
+    "icon": 14,
+    "focus_ring": 2
+  },
+  "window": {
+    "titlebar": 40,
+    "sidebar": 96,
+    "sidebar_collapsed": 96,
+    "radius": 6,
+    "shadow_blur": 30
+  },
+  "motion": {
+    "fast": 90,
+    "base": 150,
+    "slow": 240,
+    "drawer": 180,
+    "easing": "OutCubic"
+  }
+}

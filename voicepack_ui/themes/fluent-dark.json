@@ -1,0 +1,117 @@
+{
+  "name": "fluent-dark",
+  "label": "Fluent Dark (Win11)",
+  "based_on": "pythonguis-examples fluent-style snippets retuned to Fluent dark token ramp",
+  "personality": "Native-to-Windows feel: flat cards, 1px borders, cyan-tinted accent, compact 32px controls.",
+  "palette": {
+    "bg": "#1f1f1f",
+    "surface": "#2b2b2b",
+    "surface_alt": "#272727",
+    "elevated": "#323232",
+    "border": "#393939",
+    "border_strong": "#454545",
+    "text": "#f2f2f2",
+    "text_secondary": "#c4c4c4",
+    "text_disabled": "#707070",
+    "primary": "#4cc2ff",
+    "primary_hover": "#6ccdff",
+    "primary_pressed": "#3aa8e0",
+    "on_primary": "#101010",
+    "accent": "#b98bff",
+    "success": "#6ccb8a",
+    "warning": "#fcd116",
+    "error": "#ff7b6b",
+    "info": "#4cc2ff",
+    "selection": "#3a4a5c",
+    "hover": "rgba(255,255,255,0.05)",
+    "pressed": "rgba(255,255,255,0.09)",
+    "scrollbar": "#4a4a4a",
+    "scrollbar_hover": "#5e5e5e",
+    "focus_ring": "#8dcdf4",
+    "chart": [
+      "#4cc2ff",
+      "#b98bff",
+      "#6ccb8a",
+      "#fcd116",
+      "#ff7b6b"
+    ]
+  },
+  "radius": {
+    "sm": 3,
+    "md": 6,
+    "lg": 8,
+    "pill": 999
+  },
+  "space": {
+    "xs": 4,
+    "sm": 8,
+    "md": 12,
+    "lg": 16,
+    "xl": 24,
+    "xxl": 32
+  },
+  "type": {
+    "family": "Segoe UI Variable Text, Segoe UI",
+    "family_mono": "Cascadia Mono, Consolas",
+    "sizes": {
+      "micro": 11,
+      "caption": 12,
+      "body": 14,
+      "subtitle": 15,
+      "title": 20,
+      "display": 28
+    },
+    "weights": {
+      "regular": 400,
+      "semibold": 600,
+      "bold": 700
+    },
+    "line_height": 1.4,
+    "tracking": {
+      "micro": 0.2,
+      "caption": 0.1,
+      "body": 0.0,
+      "subtitle": 0.1,
+      "title": 0.2,
+      "display": 0.2
+    }
+  },
+  "control": {
+    "height": 32,
+    "height_sm": 26,
+    "height_lg": 40,
+    "padding_h": 12,
+    "row": 28,
+    "icon": 16,
+    "focus_ring": 2
+  },
+  "window": {
+    "titlebar": 36,
+    "sidebar": 240,
+    "sidebar_collapsed": 48,
+    "radius": 8,
+    "shadow_blur": 20
+  },
+  "motion": {
+    "fast": 90,
+    "base": 150,
+    "slow": 220,
+    "drawer": 150,
+    "easing": "InOutSine"
+  },
+  "style": {
+    "shell": "top",
+    "card": "panel",
+    "option": "block",
+    "transition": "slide",
+    "uppercase": false,
+    "glow": false,
+    "section_tracking": 1.4,
+    "spring_period": 0.22,
+    "layout": "console",
+    "form": "rows",
+    "hover_lift": false,
+    "live_spectrum": false,
+    "progress": "bar"
+  }
+}

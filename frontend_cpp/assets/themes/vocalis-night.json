@@ -1,0 +1,201 @@
+{
+  "name": "vocalis-night",
+  "label": "Vocalis Tokyo Night",
+  "based_on": "Vocalis-Studio theme.py DARK role table (Tokyo Night, accent #7aa2f7), glass alphas",
+  "personality": "Tokyo Night night palette: deep indigo surfaces in even L* steps, Tokyo-blue accent, peach reserved for warnings, frosted chrome. High-contrast text with a quiet, technical feel.",
+  "palette": {
+    "bg": "#181926",
+    "surface": "#242838",
+    "surface_alt": "#2b3044",
+    "elevated": "#333952",
+    "border": "#454c72",
+    "border_strong": "#5c6490",
+    "text": "#c0caf5",
+    "text_secondary": "#aab4d9",
+    "text_disabled": "#7079a1",
+    "primary": "#7aa2f7",
+    "primary_hover": "#8fb4ff",
+    "primary_pressed": "#5d7fc9",
+    "on_primary": "#161821",
+    "accent": "#bb9af7",
+    "accent_tint": "#383353",
+    "success": "#9ece6a",
+    "warning": "#e0af68",
+    "error": "#f7768e",
+    "info": "#7dcfff",
+    "selection": "#3d59a1",
+    "hover": "rgba(122,162,247,0.10)",
+    "pressed": "rgba(122,162,247,0.18)",
+    "scrollbar": "#3a4060",
+    "scrollbar_hover": "#5c6490",
+    "focus_ring": "#7aa2f7",
+    "accent_gradient": [
+      "#7aa2f7",
+      "#bb9af7"
+    ],
+    "glow": "#7aa2f7",
+    "chart": [
+      "#7aa2f7",
+      "#bb9af7",
+      "#9ece6a",
+      "#e0af68",
+      "#f7768e"
+    ],
+    "glass": {
+      "enabled": true,
+      "chrome": [
+        35,
+        38,
+        55,
+        225
+      ],
+      "panel": [
+        29,
+        31,
+        44,
+        210
+      ],
+      "card": [
+        40,
+        45,
+        66,
+        235
+      ],
+      "control": [
+        49,
+        55,
+        79,
+        245
+      ],
+      "border": "#434a6e",
+      "border_strong": "#5f6a92",
+      "highlight": [
+        255,
+        255,
+        255,
+        26
+      ]
+    },
+    "failure": "#f7768e",
+    "failure_tint": "#3b2431",
+    "failure_border": "#70394a",
+    "warning_badge_bg": "#4a3a20",
+    "warning_badge_text": "#e0af68",
+    "stage_chip": "#2e3654",
+    "stage_selected": "#7aa2f7",
+    "primary_warm": "#e0af68",
+    "primary_warm_hover": "#e6bd7f",
+    "primary_warm_pressed": "#c99c50",
+    "primary_warm_border": "#b98f45",
+    "primary_warm_text": "#161821",
+    "shadow_color": "#000000"
+  },
+  "backdrop": {
+    "base": "#12131c",
+    "washes": [
+      [
+        "#2a3450",
+        190,
+        0.88,
+        0.05,
+        0.62
+      ],
+      [
+        "#e0af68",
+        55,
+        0.08,
+        0.92,
+        0.45
+      ],
+      [
+        "#7aa2f7",
+        45,
+        0.55,
+        0.55,
+        0.55
+      ]
+    ],
+    "noise": 10
+  },
+  "radius": {
+    "sm": 6,
+    "md": 8,
+    "lg": 12,
+    "pill": 999
+  },
+  "space": {
+    "xs": 4,
+    "sm": 6,
+    "md": 12,
+    "lg": 16,
+    "xl": 24,
+    "xxl": 32
+  },
+  "type": {
+    "family": "Segoe UI, Microsoft YaHei UI",
+    "family_mono": "Cascadia Mono, Consolas",
+    "sizes": {
+      "micro": 11,
+      "caption": 12,
+      "body": 14,
+      "subtitle": 16,
+      "title": 20,
+      "display": 28
+    },
+    "weights": {
+      "regular": 400,
+      "semibold": 600,
+      "bold": 700
+    },
+    "tracking": {
+      "micro": 0.4,
+      "caption": 0.3,
+      "body": 0.1,
+      "subtitle": 0.2,
+      "title": 0.3,
+      "display": 0.6
+    },
+    "line_height": {
+      "heading": 1.3,
+      "body": 1.5
+    }
+  },
+  "control": {
+    "height": 34,
+    "height_sm": 28,
+    "height_lg": 40,
+    "padding_h": 12,
+    "row": 34,
+    "icon": 16,
+    "focus_ring": 2
+  },
+  "window": {
+    "titlebar": 40,
+    "sidebar": 232,
+    "sidebar_collapsed": 76,
+    "radius": 14,
+    "shadow_blur": 28
+  },
+  "motion": {
+    "fast": 140,
+    "base": 200,
+    "slow": 320,
+    "drawer": 240,
+    "easing": "OutCubic"
+  },
+  "style": {
+    "shell": "tabs",
+    "card": "glass",
+    "option": "underline",
+    "transition": "slide",
+    "uppercase": false,
+    "glow": false,
+    "section_tracking": 1.3,
+    "spring_period": 0.32,
+    "layout": "column",
+    "form": "stacked",
+    "hover_lift": true,
+    "live_spectrum": false,
+    "progress": "blocks"
+  }
+}

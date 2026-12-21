@@ -1,0 +1,121 @@
+{
+  "name": "brutalist-mono",
+  "label": "Brutalist Mono",
+  "based_on": "style catalog (original token pack)",
+  "personality": "Thick black rules, zero radius, oversized bold type, one red accent. No shadows, no gradients, no decoration.",
+  "palette": {
+    "bg": "#f2f0eb",
+    "surface": "#ffffff",
+    "surface_alt": "#ebe7df",
+    "elevated": "#ffffff",
+    "border": "#000000",
+    "border_strong": "#000000",
+    "text": "#000000",
+    "text_secondary": "#3d3d3d",
+    "text_disabled": "#8a8a8a",
+    "primary": "#ff0000",
+    "primary_hover": "#000000",
+    "primary_pressed": "#000000",
+    "on_primary": "#1a0000",
+    "accent": "#000000",
+    "success": "#00703c",
+    "warning": "#9a6700",
+    "error": "#d00000",
+    "info": "#0050a0",
+    "selection": "#ffe0e0",
+    "hover": "rgba(0,0,0,0.06)",
+    "pressed": "rgba(0,0,0,0.12)",
+    "scrollbar": "#000000",
+    "scrollbar_hover": "#000000",
+    "focus_ring": "#ff0000",
+    "chart": [
+      "#000000",
+      "#ff0000",
+      "#00703c",
+      "#9a6700",
+      "#0050a0"
+    ]
+  },
+  "style": {
+    "shell": "tabs",
+    "card": "outline",
+    "option": "snap",
+    "transition": "none",
+    "uppercase": true,
+    "glow": false,
+    "section_tracking": 3.0,
+    "border_width": 3,
+    "spring_period": 0.3,
+    "layout": "split",
+    "form": "stacked",
+    "hover_lift": false,
+    "live_spectrum": false,
+    "progress": "blocks"
+  },
+  "radius": {
+    "sm": 0,
+    "md": 0,
+    "lg": 0,
+    "pill": 0
+  },
+  "space": {
+    "xs": 6,
+    "sm": 10,
+    "md": 16,
+    "lg": 22,
+    "xl": 30,
+    "xxl": 44
+  },
+  "type": {
+    "family": "Microsoft YaHei UI, Arial, Segoe UI",
+    "family_mono": "Cascadia Mono, Consolas",
+    "sizes": {
+      "micro": 11,
+      "caption": 13,
+      "body": 15,
+      "subtitle": 18,
+      "title": 26,
+      "display": 44
+    },
+    "weights": {
+      "regular": 500,
+      "semibold": 900,
+      "bold": 900
+    },
+    "tracking": {
+      "micro": 2.4,
+      "caption": 1.6,
+      "body": 0.2,
+      "subtitle": 0.8,
+      "title": 0.6,
+      "display": 0.0
+    },
+    "line_height": {
+      "heading": 1.1,
+      "body": 1.35
+    }
+  },
+  "control": {
+    "height": 38,
+    "height_sm": 32,
+    "height_lg": 46,
+    "padding_h": 14,
+    "row": 38,
+    "icon": 16,
+    "focus_ring": 3
+  },
+  "window": {
+    "titlebar": 46,
+    "sidebar": 240,
+    "sidebar_collapsed": 76,
+    "radius": 0,
+    "shadow_blur": 0
+  },
+  "motion": {
+    "fast": 60,
+    "base": 90,
+    "slow": 140,
+    "drawer": 120,
+    "easing": "OutCubic"
+  }
+}
