@@ -3,7 +3,7 @@
 </p>
 
 <h1 align="center">Vocalis Studio</h1>
-<p align="center"><strong>用自己的录音，制作《战争雷霆》空战和陆战语音包。</strong></p>
+<p align="center"><strong>简化你制作流程的战争雷霆语音包制作平台</strong></p>
 <p align="center">
   <a href="https://github.com/beikuwawa/Vocalis-Studio-Public/releases/tag/v1-build.110">下载 Windows 测试版</a> ·
   <a href="#第一次导出一句语音">快速上手</a> ·
@@ -43,6 +43,8 @@ Vocalis Studio 把游戏里的语音按触发场景排好。比如炮兵回复�
 ### 需要用模型生成语音时
 
 在「设置 → 工具与组件」检测已解压的[本地 GPT-SoVITS](docs/local_gsv_sources.md)。按说话人选择兼容的版本、模型组合和参考卡，先试听一句。已有模型可以直接配置。想自行训练，再从工作流准备数据、打标、校对和格式化，分别训练 SoVITS 和 GPT。
+
+**可选下载**　[Vocalis Studio 0.04 离线组件合集（Windows x64，百度网盘）](https://pan.baidu.com/s/1KqwU5eO8_VpyHafdWF9dPg?pwd=jkjd)，提取码 `jkjd`。只剪辑或导出已有 WAV 可以跳过。合集沿用 0.04 版，未逐项验证与 build 110 的兼容性。
 
 语音识别、离线翻译和 W.A.V.E. Remix 需要另外准备对应组件。若拿到组件合集，先解开外层，再从「设置 → 工具与组件 → 组件安装」导入所需的组件包。
 
