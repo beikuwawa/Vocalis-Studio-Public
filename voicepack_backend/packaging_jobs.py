@@ -228,6 +228,9 @@ def _build_land(project, config, selection, executable, cancellation, message, s
                     raise InterruptedError("已取消陆战构建，未修改 FMOD 素材。")
                 if choice not in ("silence", "empty"):
                     raise fmod.FmodError("缺成品处理选项无效，未修改 FMOD 素材。")
+            # A different service may have saved a new association while the user chose how to fill gaps.
+            if fmod.load_fmod_association(project) != selection['association']:
+                raise fmod.FmodError(tr('关联的 FMOD 工程或平台已改变，请重新确认。'))
             if stage:
                 stage('sync')
             with BuildAssetRestore(assets["assets_root"]) as restore:

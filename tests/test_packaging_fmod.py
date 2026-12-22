@@ -368,6 +368,94 @@ class PackagingFmodTests(unittest.TestCase):
                 if outcome == 'failed':
                     self.assertEqual(result['exit_code'], 4)
 
+    def _native_log_build(self, version, fault=""):
+        """Simulate a CLI that writes its bank pair and then stalls at shutdown."""
+        if os.name != "nt":
+            self.skipTest("Windows Job and native log recovery")
+        notes = self.install / "documentation/revision_studio.txt"
+        notes.write_text(version + " - Studio Tool", encoding="utf8")
+        local = self.root / (version + fault)
+        logs = local / "FMOD Studio/Logs"
+        logs.mkdir(parents=True)
+        self.output.mkdir(parents=True, exist_ok=True)
+        for bank in fmod.LAND_BUILD_BANKS:
+            (self.output / (bank + ".bank")).write_bytes(b"old")
+            (self.output / (bank + ".assets.bank")).write_bytes(b"old")
+        plan = fmod.prepare_build(self.executable, self.project, "Desktop", build_banks=fmod.LAND_BUILD_BANKS)
+        job = self.job_factory.return_value
+        job.reset_mock()
+        job.active_processes.return_value = 0
+        now = 0
+
+        def launch(argv, **kwargs):
+            bank = argv[argv.index("-banks") + 1]
+            (self.output / (bank + ".bank")).write_bytes(b"new bank")
+            if fault != "stale":
+                (self.output / (bank + ".assets.bank")).write_bytes(b"new assets")
+            path = logs / (bank + "_log.txt")
+            project = self.project if fault != "project" else self.root / "other.fspro"
+            target = "masterbank" if fault == "bank" else bank
+            platform = "Other" if fault == "platform" else "Desktop"
+            records = [f'[Command Line]Loading project "{project}"...',
+                       f'[Command Line]Build Status: Building "{target}" for {platform}...']
+            if fault != "no-success":
+                records.append("[Command Line]Build completed successfully.")
+            if fault != "not-closed":
+                records.append("Closing Logging: " + path.as_posix())
+            path.write_text("".join("- 2026-01-01 12:00:00 " + line + "\n" for line in records), "utf8")
+            process = _Process(exit_code=None)
+            started = now
+
+            def poll():
+                nonlocal now
+                if process.exit_code is None:
+                    now += 2
+                    # An unrecovered process eventually exits unsuccessfully, bounding the test.
+                    if now - started >= (4 if fault == "failed" else 12):
+                        process.exit_code = 4
+                return process.exit_code
+
+            def terminate():
+                if fault != "cancel":
+                    self.assertGreaterEqual(now - started, 5)
+                process.exit_code = 1
+
+            process.poll = poll
+            job.terminate.side_effect = terminate
+            return process
+
+        with patch.dict(os.environ, LOCALAPPDATA=str(local)), \
+                patch.object(fmod, "time", wraps=time) as clock, \
+                patch.object(fmod, "_fmod_log_owned_by", return_value=fault != "foreign") as owned, \
+                patch.object(fmod.subprocess, "Popen", side_effect=launch):
+            clock.monotonic.side_effect = lambda: now
+            result = fmod.execute_build(plan, cancelled=lambda: fault == "cancel" and now >= 4)
+        if version in ("2.02.22", "2.02.26"):
+            self.assertEqual([call.args[1] for call in owned.call_args_list], [12345] if fault else [12345, 12345])
+        else:
+            owned.assert_not_called()
+        return result
+
+    def test_native_log_recovers_both_stalled_land_commands(self):
+        for version in ("2.02.22", "2.02.26"):
+            with self.subTest(version=version):
+                result = self._native_log_build(version)
+                self.assertEqual(result["status"], "succeeded")
+                self.assertEqual(len(result["outputs"]), 4)
+                commands = result["command_results"]
+                self.assertEqual([row["bank"] for row in commands], list(fmod.LAND_BUILD_BANKS))
+                self.assertEqual([row["cleanup"]["job_active_processes"] for row in commands], [0, 0])
+                self.assertEqual(self.job_factory.return_value.active_processes.call_count, 2)
+
+    def test_native_log_recovery_requires_owned_closed_success_and_both_fresh_banks(self):
+        for fault in ("foreign", "project", "bank", "platform", "no-success", "not-closed",
+                      "stale", "failed", "cancel", "unsupported"):
+            with self.subTest(fault=fault):
+                result = self._native_log_build("2.02.23" if fault == "unsupported" else "2.02.26", fault)
+                self.assertEqual(result["status"], "cancelled" if fault == "cancel" else "failed")
+                self.assertEqual(result["outputs"], [])
+                self.job_factory.return_value.active_processes.assert_not_called()
+
     def test_land_without_audio_table_still_copies_before_build(self):
         products = self.root / 'products'
         products.mkdir()

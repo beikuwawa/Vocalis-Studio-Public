@@ -9,6 +9,7 @@ from tests import test_author_adaptation as author_fixture
 from tests import test_packaging_distribution as distribution_fixture
 from tests import test_packaging_fmod as fmod_fixture
 from voicepack_backend import air_distribution, author_adaptation, fmod
+from voicepack_backend.air_voicepack import save_air_store
 
 
 class PackagingIoReuseTests(unittest.TestCase):
@@ -49,6 +50,7 @@ class PackagingIoReuseTests(unittest.TestCase):
         fixture = distribution_fixture.PackagingDistributionTests()
         fixture.setUp()
         self.addCleanup(fixture.doCleanups)
+        save_air_store(fixture.project, fixture.air)
         original = fixture._old_targets()
         preview = air_distribution.preview_air_distribution(fixture.project, cache=fixture.cache)
         audio_hashes = []

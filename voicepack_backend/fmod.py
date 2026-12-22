@@ -1551,7 +1551,7 @@ def _run_build_process(current, log, stream, cancelled, *, bank="", before=None)
     cleanup = None
     log_base = os.environ.get("LOCALAPPDATA") or os.environ.get("APPDATA")
     log_dir = (Path(log_base) / "FMOD Studio" / "Logs"
-               if os.name == "nt" and bank and current["version"] == "2.02.22" and log_base else None)
+               if os.name == "nt" and bank and current["version"] in ("2.02.22", "2.02.26") and log_base else None)
     seen_logs = set(log_dir.glob("*_log.txt")) if log_dir else set()
     native_log = native_identity = last_read = grace_until = None
     next_log_check = 0
