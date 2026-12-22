@@ -13,7 +13,10 @@ import wave
 import copy
 import threading
 import uuid
-from contextlib import contextmanager, nullcontext
+from contextlib import contextmanager, nullcontext, ExitStack
+
+from . import audio_state
+from .product_context import file_identity
 from pathlib import Path
 
 from .storage import (contained_path, safe_id, utc_now, write_json, read_json, object_hash,
@@ -355,21 +358,27 @@ def _raw_export_records(path):
 
 
 def read_export_records(project_path, *, record_keys=None):
-    path = project_record(project_path, "audio_exports.json")
-    with _lock(path):
-        value = _raw_export_records(path)
+    if audio_state.enabled(project_path):
+        selection = {"records": record_keys} if record_keys is not None else None
+        value = audio_state.read_index(project_path, "exports", keys=selection,
+                                       filters=None if selection else {"records": {}})
+        value.pop("pending")
+    else:
+        path = project_record(project_path, "audio_exports.json")
+        with _lock(path):
+            value = _raw_export_records(path)
         if record_keys is not None:
             value["records"] = {k: value["records"][k] for k in record_keys if k in value["records"]}
-        if value["records"] and project_layout(project_path) == 2:
-            from .project_relocation import project_path_context
-            context = project_path_context(project_path)
-            for record in value["records"].values():
-                record["project_path"] = str(Path(project_path).resolve())
-                for field in ("audio_path", "source_path", "original_path", "backup_path"):
-                    if record.get(field):
-                        record[field] = str(resolve_project_path(project_path, record[field], _context=context))
-            context.verify_unchanged()
-        return value
+    if value["records"] and project_layout(project_path) == 2:
+        from .project_relocation import project_path_context
+        context = project_path_context(project_path)
+        for record in value["records"].values():
+            record["project_path"] = str(Path(project_path).resolve())
+            for field in ("audio_path", "source_path", "original_path", "backup_path"):
+                if record.get(field):
+                    record[field] = str(resolve_project_path(project_path, record[field], _context=context))
+        context.verify_unchanged()
+    return value
 
 
 def get_export_record(project_path, item, speaker_id="", task_id=""):
@@ -696,19 +705,118 @@ def _check_manual_confirmation(project, supplied, record, item, *, frozen_settin
     return copy.deepcopy(supplied)
 
 
-def _register_export(project, record):
-    path = project_record(project, "audio_exports.json")
-    with _publication_lock(path), _lock(path):
-        store = _raw_export_records(path)
-        previous = store["records"].get(record["export_key"])
-        if previous:
-            # Preserve provenance without copying a growing history into each
-            # current record. Individual job manifests remain immutable.
-            record["previous_export_id"] = previous.get("export_id")
-        store["records"][record["export_key"]] = copy.deepcopy(record)
-        store["revision"] = int(store.get("revision", 0)) + 1
-        store["updated_at"] = utc_now()
-        write_json(path, store)
+def _stage_export_records(project, records):
+    """Durably remember the verified temp file IDs before any public rename."""
+    with audio_state.transaction(project) as db:
+        header = audio_state.read_document(db, "exports", keys={})
+        header["pending"] = {row["export_key"]: dict(row, staged_name=temporary.name)
+                             for row, temporary in records}
+        audio_state.write_document(db, "exports", header, changed={"pending": header["pending"]})
+
+
+def _register_export(project, records, *, discard=()):
+    keys = [row["export_key"] for row in records]
+    with audio_state.transaction(project) as db:
+        if db is None:
+            # Unopened legacy workspaces have no audio database yet.
+            path = project_record(project, "audio_exports.json")
+            store = _raw_export_records(path)
+        else:
+            store = audio_state.read_document(db, "exports", keys={"records": keys})
+        for record in records:
+            previous = store["records"].get(record["export_key"])
+            if previous:
+                record["previous_export_id"] = previous.get("export_id")
+            store["records"][record["export_key"]] = record
+        if records:
+            store["revision"] = int(store.get("revision", 0)) + len(records)
+            store["updated_at"] = utc_now()
+        if db is None:
+            write_json(path, store)
+        else:
+            audio_state.write_document(db, "exports", store, changed={"records": keys},
+                                       removed={"pending": [*keys, *discard]})
+
+
+def recover_exports(project):
+    """A terminated publisher can leave a prefix of one batch in place."""
+    with _publication_lock(project_record(project, "audio_exports.json")):
+        pending = audio_state.read_index(project, "exports", filters={"pending": {}})["pending"]
+        if not pending:
+            return
+        completed = []
+        for record in pending.values():
+            target = Path(record["audio_path"])
+            name = record.pop("staged_name", "")
+            if name.startswith(".export-") and name.endswith(".tmp") and Path(name).name == name:
+                temporary = target.parent / ".export-locks" / name
+                if (temporary.is_file() and not temporary.is_symlink()
+                        and list(file_identity(temporary.stat())) == record["published_fingerprint"]):
+                    _remove_private_copy(temporary)
+                    continue
+            # A matching name or hash alone does not establish ownership.
+            if target.is_file() and not target.is_symlink():
+                fingerprint = list(file_identity(target.stat()))
+                if (fingerprint[:4] == record["published_fingerprint"][:4]
+                        and file_hash(target) == record["export_sha256"]):
+                    record["published_fingerprint"] = fingerprint
+                    completed.append(record)
+        _register_export(project, completed, discard=pending)
+
+
+def _remove_private_copy(path):
+    try:
+        path.unlink(missing_ok=True)
+    except OSError:
+        pass  # A transient handle should not obscure a publication error.
+
+
+def _commit_exports(project, staged, cancelled):
+    """Commit one short group. The caller holds the source and target locks."""
+    if not staged:
+        return [], []
+    published, failures = [], []
+    with _publication_lock(project_record(project, "audio_exports.json")):
+        database = audio_state.enabled(project)
+        if database:
+            _stage_export_records(project, staged)
+        for record, temporary in staged:
+            if cancelled and cancelled():
+                break
+            target = Path(record["audio_path"])
+            try:
+                if target.is_symlink() or (file_hash(target) if target.is_file() else None) != record["previous_target_sha256"]:
+                    raise ValueError("导出目标在发布前发生变化，未覆盖：" + target.name)
+                retry_on_transient_handle(lambda: os.replace(str(temporary), str(target)))
+            except (ValueError, OSError) as exc:
+                failures.append((record, exc))
+                continue
+            published.append(record)
+        try:
+            for record in published:
+                target = Path(record["audio_path"])
+                record["published_fingerprint"] = list(file_identity(target.stat()))
+                remember_written(target, record["sha256"])
+            if published or database:
+                _register_export(project, published, discard=[row["export_key"] for row, _ in staged])
+        except Exception:
+            # Restore only files still owned by this batch. On interrupted
+            # rollback the pending rows allow the next open to reconcile them.
+            for record, temporary in staged:
+                if temporary.exists():
+                    continue
+                target = Path(record["audio_path"])
+                if (not target.is_file() or target.is_symlink()
+                        or list(file_identity(target.stat()))[:4] != record["published_fingerprint"][:4]
+                        or file_hash(target) != record["sha256"]):
+                    continue
+                if record["backup_path"]:
+                    shutil.copyfile(record["backup_path"], temporary)
+                    retry_on_transient_handle(lambda: os.replace(str(temporary), str(target)))
+                else:
+                    retry_on_transient_handle(lambda: target.unlink())
+            raise
+    return published, failures
 
 
 def _destination_safe(project, destination, protected_paths):
@@ -899,7 +1007,6 @@ def export_audio_items(items, destination, *, project_path, speaker_id, task_id,
     else:
         current_identity = processing_identity(automatic_prepare=purpose == "prepare")
     project = Path(project_path).resolve()
-    destination = Path(destination).resolve()
     safe_id(speaker_id)
     safe_id(task_id)
     settings_snapshot = copy.deepcopy(settings)
@@ -931,11 +1038,16 @@ def export_audio_items(items, destination, *, project_path, speaker_id, task_id,
             raise ValueError("未配置隔离导出 FFmpeg；不会静默使用旧 GSV 组件")
     component = None if track_mode else component_identity(ffmpeg_path)
     export_id = safe_id(export_id or uuid.uuid4().hex, "导出 ID")
-    job = contained_path(project, processing_path(project, 'jobs') / export_id)
-    job.mkdir(parents=True, exist_ok=False)
-    if not preview:
-        _destination_safe(project, destination, protected_paths)
-        destination.mkdir(parents=True, exist_ok=True)
+    # Sibling export jobs share initially missing ancestors. On Windows, creating
+    # one during another worker's resolve() can leave only one path extended.
+    # Serialize just the directory setup, keeping the containment check intact.
+    with _lock(project):
+        job = contained_path(project, processing_path(project, 'jobs') / export_id)
+        job.mkdir(parents=True, exist_ok=False)
+        destination = Path(destination).resolve()
+        if not preview:
+            _destination_safe(project, destination, protected_paths)
+            destination.mkdir(parents=True, exist_ok=True)
     selected = None if selected_item_ids is None else set(selected_item_ids)
     rows = [(index, copy.deepcopy(item)) for index, item in enumerate(items, 1)
         if item.get("status") == "succeeded" and (selected is None or item.get("item_id") in selected)]
@@ -957,6 +1069,7 @@ def export_audio_items(items, destination, *, project_path, speaker_id, task_id,
     names = set()
     reference_paths = {Path(value).resolve() for value in protected_paths if value}
     private_track_paths = set()
+    reference_tasks = set()
     # Collect before the first publication: one item's output must not overwrite
     # another selected item's original reference. Full ownership is still
     # validated independently inside the per-item loop.
@@ -970,6 +1083,9 @@ def export_audio_items(items, destination, *, project_path, speaker_id, task_id,
         try:
             owner_speaker = safe_id(candidate.get("speaker_id") or speaker_id)
             owner_task = safe_id(candidate.get("task_id") or task_id)
+            if (owner_speaker, owner_task) in reference_tasks:
+                continue
+            reference_tasks.add((owner_speaker, owner_task))
             state = read_json(speaker_path(project, owner_speaker, "tasks") / owner_task / "state.json")
             reference_paths.update(_task_reference_paths(state.get("request", {})))
         except (ValueError, OSError, TypeError):
@@ -981,6 +1097,126 @@ def export_audio_items(items, destination, *, project_path, speaker_id, task_id,
             warning = {"path": str(path), "error": "诊断清单保存失败；已发布并登记的成功音频保留：" + str(exc)}
             if warning not in manifest["warnings"]:
                 manifest["warnings"].append(warning)
+    def stage_file(locks, item, track_record, processed, record):
+        name = record["filename"]
+        target = destination / name
+        locks.enter_context(_publication_lock(target))
+        if direct_track_export and target.resolve() in private_track_paths:
+            raise ValueError("导出目标不能覆盖在轨原文件：" + str(target))
+        _protect_reference_target(target, reference_paths)
+        if target.is_symlink():
+            raise ValueError("导出目标是符号链接，未替换其他位置的文件")
+        key_target = str(target.resolve()).casefold()
+        previous_sha = file_hash(target) if target.is_file() else None
+        if target.exists() and not target.is_file():
+            raise ValueError("目标不是普通文件：" + str(target))
+        if expected_targets is not None and (key_target not in expected or expected[key_target] != previous_sha):
+            raise ValueError("导出目标在确认后已改变，未覆盖：" + name)
+        if previous_sha is not None and (not replace_existing or expected_targets is None):
+            raise ValueError("同名文件需明确确认替换并保留备份：" + name)
+        staging = destination / ".export-locks"
+        if staging.resolve().parent != destination:
+            raise ValueError("导出暂存目录指向其他位置")
+        handle, temporary = tempfile.mkstemp(prefix=".export-", suffix=".tmp", dir=str(staging))
+        os.close(handle)
+        temporary = Path(temporary)
+        locks.callback(_remove_private_copy, temporary)
+        if track_mode and not processed["sha256"]:
+            processed["sha256"] = copy_verified(processed["path"], temporary, cancelled=cancelled)
+        else:
+            copy_verified(processed["path"], temporary, processed["sha256"], cancelled=cancelled)
+        if cancelled and cancelled():
+            raise AudioExportCancelled("导出已取消")
+        if not direct_track_export:
+            _check_current_source(project, item, source, digest, publication_guard)
+        if (file_hash(target) if target.is_file() else None) != previous_sha:
+            raise ValueError("导出目标在发布前发生变化，未覆盖：" + name)
+        backup = ""
+        if previous_sha is not None:
+            backup_file = destination / ".backups" / export_id / name
+            backup_file.parent.mkdir(parents=True, exist_ok=True)
+            if backup_file.exists():
+                raise ValueError("备份路径已存在，未覆盖已有备份")
+            copy_verified(target, backup_file, previous_sha, cancelled=cancelled)
+            backup = str(backup_file)
+        if manual_mode:
+            # Consent must still describe the current source,
+            # settings and component when the file is committed.
+            _check_current_source(project, item, source, digest, publication_guard)
+            _check_manual_confirmation(project,
+                (manual_confirmation or {}).get(item.get("item_id")), record, item)
+        if not direct_track_export and prepared_record:
+            validate_prepared_record(project, prepared_record, item,
+                settings_snapshot, ffmpeg_path, cancelled=cancelled)
+        if track_mode and not direct_track_export:
+            validate_track_record(project, track_record, item, cancelled=cancelled)
+        snapshot = temporary.stat()
+        record.update(audio_path=str(target), sha256=processed["sha256"], export_sha256=processed["sha256"],
+                      backup_path=backup, previous_target_sha256=previous_sha, size=snapshot.st_size,
+                      published_fingerprint=list(file_identity(snapshot)))
+        return record, temporary
+
+    def finish_record(record):
+        manifest["items"].append(record)
+        manifest["stats"]["exported"] += 1
+        if not preview:
+            try:
+                _resolve_manual_failure(project, record)
+            except (OSError, ValueError, TypeError) as exc:
+                manifest["warnings"].append({"error": "文件已发布，但补救状态保存失败：" + str(exc)})
+
+    def checkpoint(number):
+        if number < len(rows) and number % 64 == 0:
+            diagnostic_write(job / "manifest.json", manifest)
+        if progress:
+            progress(number, len(rows))
+
+    batch = []
+    batch_delivery = direct_track_export and audio_state.enabled(project)
+
+    def flush_batch():
+        if not batch:
+            return
+        from .audio_tracks import delivery_batch_guard
+        staged, errors = [], []
+        try:
+            with delivery_batch_guard(project, [entry[0] for entry in batch]) as check, ExitStack() as locks:
+                for candidate, track, result, receipt, _ in batch:
+                    if cancelled and cancelled():
+                        manifest["cancelled"] = True
+                        break
+                    try:
+                        check(candidate, track)
+                        if publication_guard is not None and publication_guard(copy.deepcopy(candidate)) is False:
+                            raise ValueError("当前音轨已改变，未发布")
+                        staged.append(stage_file(locks, candidate, track, result, receipt))
+                    except (AudioExportCancelled, ProcessingCancelled):
+                        manifest["cancelled"] = True
+                        break
+                    except Exception as exc:
+                        errors.append((receipt, exc))
+                published, rejected = _commit_exports(project, staged, cancelled)
+                errors.extend(rejected)
+                if len(published) + len(rejected) != len(staged):
+                    manifest["cancelled"] = True
+        except Exception as exc:
+            published = []
+            errors = [(entry[3], exc) for entry in batch]
+        for receipt in published:
+            finish_record(receipt)
+        if errors:
+            paths = {id(entry[3]): entry[4] for entry in batch}
+            for receipt, exc in errors:
+                directory = paths[id(receipt)]
+                failure = {field: receipt[field] for field in
+                           ("item_id", "trigger_id", "filename", "speaker_id", "task_id")}
+                failure.update(purpose=purpose, error=str(exc), log_directory=str(directory),
+                               category="publication_error", remediable=False)
+                manifest["failures"].append(failure)
+                manifest["stats"]["failed"] += 1
+                diagnostic_write(directory / "error.json", failure)
+        batch.clear()
+
     for number, (index, item) in enumerate(rows, 1):
         if cancelled and cancelled():
             manifest["cancelled"] = True
@@ -1157,6 +1393,19 @@ def export_audio_items(items, destination, *, project_path, speaker_id, task_id,
                     record["manual_confirmation"] = _check_manual_confirmation(project,
                         (manual_confirmation or {}).get(item.get("item_id")), record, item)
             phase = "publication"
+            if batch_delivery:
+                if batch and any(batch[0][0].get(field) != item.get(field)
+                                 for field in ("scope", "language")):
+                    flush_batch()
+                    if manifest["cancelled"]:
+                        break
+                batch.append((item, track_record, processed, record, work))
+                if number % 16 == 0 or number == len(rows):
+                    flush_batch()
+                    if manifest["cancelled"]:
+                        break
+                    checkpoint(number)
+                continue
             # Hold the same air-store lock used by crop/regeneration adoption so
             # a source revision cannot change between validation and publication.
             with (track_publication_guard(project, item, track_record, cancelled,
@@ -1184,93 +1433,13 @@ def export_audio_items(items, destination, *, project_path, speaker_id, task_id,
                         record.update(audio_path=str(cache_wave), sha256=processed["sha256"],
                             export_sha256=processed["sha256"], cache_hit=bool(cached), size=cache_wave.stat().st_size)
                 else:
-                    target = destination / name
-                    with _publication_lock(target):
-                        if direct_track_export and target.resolve() in private_track_paths:
-                            raise ValueError("导出目标不能覆盖在轨原文件：" + str(target))
-                        _protect_reference_target(target, reference_paths)
-                        if target.is_symlink():
-                            raise ValueError("导出目标是符号链接，未替换其他位置的文件")
-                        key_target = str(target.resolve()).casefold()
-                        previous_sha = file_hash(target) if target.is_file() else None
-                        if target.exists() and not target.is_file():
-                            raise ValueError("目标不是普通文件：" + str(target))
-                        if expected_targets is not None and (key_target not in expected or expected[key_target] != previous_sha):
-                            raise ValueError("导出目标在确认后已改变，未覆盖：" + name)
-                        if previous_sha is not None and (not replace_existing or expected_targets is None):
-                            raise ValueError("同名文件需明确确认替换并保留备份：" + name)
-                        handle, temporary = tempfile.mkstemp(prefix=".export-", suffix=".wav", dir=str(destination))
-                        os.close(handle)
-                        temporary = Path(temporary)
-                        try:
-                            if track_mode and not processed["sha256"]:
-                                processed["sha256"] = copy_verified(processed["path"], temporary, cancelled=cancelled)
-                            else:
-                                copy_verified(processed["path"], temporary, processed["sha256"], cancelled=cancelled)
-                            if cancelled and cancelled():
-                                raise AudioExportCancelled("导出已取消")
-                            if not direct_track_export:
-                                _check_current_source(project, item, source, digest, publication_guard)
-                            if (file_hash(target) if target.is_file() else None) != previous_sha:
-                                raise ValueError("导出目标在发布前发生变化，未覆盖：" + name)
-                            backup = ""
-                            if previous_sha is not None:
-                                backup_file = destination / ".backups" / export_id / name
-                                backup_file.parent.mkdir(parents=True, exist_ok=True)
-                                if backup_file.exists():
-                                    raise ValueError("备份路径已存在，未覆盖已有备份")
-                                copy_verified(target, backup_file, previous_sha, cancelled=cancelled)
-                                backup = str(backup_file)
-                            if (file_hash(target) if target.is_file() else None) != previous_sha:
-                                raise ValueError("导出目标在备份期间发生变化，未覆盖：" + name)
-                            if manual_mode:
-                                # Consent must still describe the current source,
-                                # settings and component when the file is committed.
-                                _check_current_source(project, item, source, digest, publication_guard)
-                                _check_manual_confirmation(project,
-                                    (manual_confirmation or {}).get(item.get("item_id")), record, item)
-                            if prepared_record:
-                                validate_prepared_record(project, prepared_record, item,
-                                    settings_snapshot, ffmpeg_path, cancelled=cancelled)
-                            if track_mode and not direct_track_export:
-                                validate_track_record(project, track_record, item, cancelled=cancelled)
-                            # 提交换入：重试只吞 WinError 32/5，两者都表示目标被瞬时句柄挡住、
-                            # 换入根本没发生，因此前面「源未变 / 目标未变 / 备份已校验 / 手动确认」
-                            # 的前提重试后依然成立；其他错误照原样立即抛出。
-                            retry_on_transient_handle(lambda: os.replace(str(temporary), str(target)))
-                            remember_written(target, processed["sha256"])
-                            from .product_context import file_identity
-                            written_stat = target.stat()
-                            record.update(audio_path=str(target), sha256=processed["sha256"],
-                                export_sha256=processed["sha256"], backup_path=backup,
-                                previous_target_sha256=previous_sha, size=written_stat.st_size,
-                                published_fingerprint=list(file_identity(written_stat)))
-                            try:
-                                _register_export(project, record)
-                            except Exception:
-                                # Recording is part of publication. Recover the
-                                # prior public file rather than claim success.
-                                if backup:
-                                    shutil.copyfile(backup, temporary)
-                                    # 回滚换入，与上面的提交重试不是一回事：这里失败的后果不是
-                                    # 「这条没导出」，而是状态损坏——新版已发布、登记失败、旧文件
-                                    # 没回来。同一对源/目标、同一 replace 语义，重试只把恢复动作
-                                    # 做完，不引入新的校验前提，所以这里的收益高于普通原子写。
-                                    retry_on_transient_handle(lambda: os.replace(str(temporary), str(target)))
-                                elif target.is_file() and file_hash(target) == processed["sha256"]:
-                                    # 没有备份时的撤回也是恢复动作，与上面的回滚换入对称：句柄一挡，
-                                    # 裸 unlink 抛 WinError 32 既把登记真因挤到 __context__，又把
-                                    # 「已发布但未登记」的文件留在盘上，下一次导出会撞上「同名文件需
-                                    # 明确确认替换」。重试只吞 32/5，撤回不了时仍按原样抛出。
-                                    retry_on_transient_handle(lambda: target.unlink())
-                                raise
-                        finally:
-                            try:
-                                temporary.unlink(missing_ok=True)
-                            except OSError:
-                                # 杀软握着临时文件时清理会失败：留着它，好过盖掉上面提交或回滚
-                                # 换入的真实失败。
-                                pass
+                    with ExitStack() as locks:
+                        staged = stage_file(locks, item, track_record, processed, record)
+                        done, rejected = _commit_exports(project, [staged], cancelled)
+                        if rejected:
+                            raise rejected[0][1]
+                        if not done:
+                            raise AudioExportCancelled("导出已取消")
             if purpose == "prepare" and preview:
                 from . import compact_audio_storage
                 if compact_audio_storage.enabled(project):
@@ -1285,13 +1454,7 @@ def export_audio_items(items, destination, *, project_path, speaker_id, task_id,
                         "sha256": file_hash(path), "size": path.stat().st_size}
                         for path in dict.fromkeys(temporary_audio)]
                     record["managed_temporary_storage"] = compact_audio_storage.STORAGE_MODE
-            manifest["items"].append(record)
-            manifest["stats"]["exported"] += 1
-            if not preview:
-                try:
-                    _resolve_manual_failure(project, record)
-                except (OSError, ValueError, TypeError) as exc:
-                    manifest["warnings"].append({"error": "文件已发布，但补救状态保存失败：" + str(exc)})
+            finish_record(record)
         except (AudioExportCancelled, ProcessingCancelled):
             manifest["cancelled"] = True
             diagnostic_write(work / "error.json", {"cancelled": True, "updated_at": utc_now()})
@@ -1330,9 +1493,9 @@ def export_audio_items(items, destination, *, project_path, speaker_id, task_id,
             manifest["failures"].append(failure)
             manifest["stats"]["failed"] += 1
             diagnostic_write(work / "error.json", failure)
-        diagnostic_write(job / "manifest.json", manifest)
-        if progress:
-            progress(number, len(rows))
+        flush_batch()
+        checkpoint(number)
+    flush_batch()
     manifest["stats"]["unprocessed"] = len(rows) - len(manifest["items"]) - len(manifest["failures"])
     if cancelled and cancelled():
         manifest["cancelled"] = True

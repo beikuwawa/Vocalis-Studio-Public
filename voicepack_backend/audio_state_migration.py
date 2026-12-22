@@ -18,11 +18,25 @@ from .storage import (_write_json_unlocked, AUDIO_TRACK_INDEX_BYTES,
 
 
 _FILES = {
+    "exports": "audio_exports.json",
     "tracks": "audio_tracks.json",
     "preparations": "audio_preparations.json",
     "land": "land_voicepack.json",
     "air": "air_voicepack.json",
 }
+
+
+def _legacy_exports(project, identity):
+    from .audio_export import _raw_export_records
+    value = _raw_export_records(project_record(project, "audio_exports.json"))
+    if value.get("project_id") and value["project_id"] != identity:
+        raise ValueError("导出登记项目 ID 不一致")
+    for key, row in value["records"].items():
+        if (not isinstance(row, dict) or row.get("export_key", key) != key
+                or (row.get("project_id") and row["project_id"] != identity)):
+            raise ValueError("导出登记归属或键不一致：" + key)
+    value["pending"] = {}
+    return value
 
 
 def _legacy_documents(project, descriptor):
@@ -32,6 +46,9 @@ def _legacy_documents(project, descriptor):
     documents = {}
     lyrics = {}
     for namespace, name in _FILES.items():
+        if namespace == "exports":
+            documents[namespace] = _legacy_exports(project, descriptor["project_id"])
+            continue
         path = project_record(project, name)
         if not path.exists():
             if namespace == "land" and descriptor["category"] == "land":
@@ -65,11 +82,32 @@ def _report(documents):
 
 def ensure(project):
     """Only on creation or confirmed opening, never for catalog/preview reads."""
-    if not audio_state.enabled(project):
-        try:
+    try:
+        if not audio_state.enabled(project):
             migrate(project)
-        except sqlite3.Error as exc:
-            raise audio_state.AudioStateError(f"音轨数据库初始化失败：{exc}") from exc
+            return
+        with audio_state._connection(project) as db:
+            info = audio_state.read_document(db, "project")
+            if info.get("exports_version") == 1:
+                if not db.execute("SELECT 1 FROM audio_row WHERE namespace='exports' "
+                                  "AND collection='pending' LIMIT 1").fetchone():
+                    return
+        if info.get("exports_version") == 1:
+            from .audio_export import recover_exports
+            recover_exports(project)
+            return
+        # An existing V1 database already owns the tracks. Only import receipts.
+        with audio_state.transaction(project) as db:
+            info = audio_state.read_document(db, "project")
+            if "exports_version" in info:
+                if info["exports_version"] != 1:
+                    raise ValueError("不支持的项目导出登记版本")
+                return
+            value = _legacy_exports(project, info["project_id"])
+            audio_state.write_document(db, "exports", value)
+            audio_state.write_document(db, "project", dict(info, exports_version=1))
+    except sqlite3.Error as exc:
+        raise audio_state.AudioStateError(f"音轨数据库初始化失败：{exc}") from exc
 
 
 def migrate(project):
@@ -85,7 +123,7 @@ def migrate(project):
         if audio_state.enabled(project):
             raise ValueError("项目音轨数据库已启用：" + str(path))
         documents, lyrics = _legacy_documents(project, descriptor)
-        documents["project"] = {"project_id": descriptor["project_id"]}
+        documents["project"] = {"project_id": descriptor["project_id"], "exports_version": 1}
         path.parent.mkdir(parents=True, exist_ok=True)
         fd, name = mkstemp(dir=path.parent, prefix=".audio-state-", suffix=".sqlite")
         os.close(fd)
@@ -126,11 +164,14 @@ def rollback(project):
     from .land_voicepack import land_lyrics_path, merge_land_document
 
     project = Path(project).resolve(strict=True)
+    if audio_state.enabled(project):
+        ensure(project)
     path = audio_state.database_path(project)
     with migration_barrier(project, "audio-json-" + uuid.uuid4().hex):
         if not audio_state.enabled(project):
             raise ValueError("项目音轨数据库尚未启用")
         documents = {namespace: audio_state.read_index(project, namespace) for namespace in _FILES}
+        documents["exports"].pop("pending")
         archive = path.parent / (".audio-state-rollback-" + uuid.uuid4().hex)
         archive.mkdir()
         for namespace, merge, lyrics in (

@@ -40,13 +40,14 @@ class BoundaryFlow(FlowOps):
     def _synthesis_store(self):
         return SimpleNamespace(load=lambda _: (copy.deepcopy(self.draft), 1)), "v4", "en", False
 
-    def _infer_request(self, payload):
+    def _infer_request(self, payload, *, slot_reference_error=None):
         self.built.append(payload)
         return self.request
 
 
 class Manager(QObject):
     record_changed = Signal(str)
+    task_event = Signal(object)
 
     def __init__(self, record):
         super().__init__()
@@ -202,6 +203,114 @@ class AirSubmissionContractTests(unittest.TestCase):
         wrong["speaker_id"] = "another_speaker"
         with self.assertRaises(ValueError):
             adopt_air_generated_result(self.project, request, wrong)
+
+    def test_aborted_checkpoint_never_enqueues_track_adoption(self):
+        _, frozen, inventory, _ = self.fixture()
+        for context_key in ("air_context", "land_context"):
+            request = TaskRequest.from_dict(copy.deepcopy(frozen))
+            request.parameters[context_key] = request.parameters.pop("air_context")
+            record = SimpleNamespace(request=request, result_data=inventory)
+            manager = Manager(record)
+            watcher = LandAdoption(manager, context_key=context_key)
+            watcher.pool = RecordingPool()
+            for status in (TaskStatus.PAUSED, TaskStatus.CANCELLED, TaskStatus.INTERRUPTED, TaskStatus.FAILED):
+                with self.subTest(context=context_key, status=status):
+                    record.status = status
+                    inventory["items"][0]["status"] = "pending" if status == TaskStatus.PAUSED else "succeeded"
+                    manager.record_changed.emit(frozen["task_id"])
+                    self.assertEqual(watcher.pool.jobs, [])
+
+    def test_manual_reference_import_preserved_after_late_or_misdirected_result(self):
+        key, frozen, inventory, path = self.fixture()
+        reference = self.root / "reference.wav"
+        reference.write_bytes(path.read_bytes())
+        frozen["inputs"]["ref_audio_path"] = str(reference)
+        row = frozen["parameters"]["items"][0]
+        imported = air.register_air_external_source(
+            self.project, key, reference, frozen["speaker_id"], language="jp",
+            expected_text_revision=row["text_revision"], expected_audio_id="")
+        previous = imported["languages"]["jp"]["items"][key]["current_audio"]
+        self.assertEqual(previous["source_kind"], "external")
+        self.assertEqual(previous["sha256"], inventory["items"][0]["sha256"])
+        # Same bytes are allowed. The old result cannot replace the later import.
+        late = adopt_air_generated_result(self.project, frozen, inventory)
+        self.assertEqual(late["apply_summary"]["conflicts"], [key])
+        inventory["items"][0]["audio_path"] = str(reference)
+        rejected = adopt_air_generated_result(self.project, frozen, inventory)
+        self.assertEqual(rejected["apply_summary"]["failed"], [key])
+        current = air.load_air_store(self.project)["languages"]["jp"]["items"][key]["current_audio"]
+        self.assertEqual(current, previous)
+
+    def test_candidate_batch_excludes_aborted_outputs_before_dsp(self):
+        from voicepack_service.production_batch import ProductionBatchOps, _Batch
+        _, frozen, inventory, _ = self.fixture()
+        request = TaskRequest.from_dict(frozen)
+        error = "常驻 CUDA 运行时实际 UUID 与所选显卡不一致"
+        records = {"first": SimpleNamespace(task_id="first", status=TaskStatus.PAUSED,
+                                            result_data=inventory, error=error),
+                   "second": SimpleNamespace(task_id="second", status=TaskStatus.CANCELLED,
+                                             result_data=inventory, error="取消")}
+        manager = Manager(None)
+        manager.get = records.get
+        ops = ProductionBatchOps(manager, lambda *args: None)
+        batch = _Batch("batch", None, "air", request, [1, 2], self.root, (),
+                       tasks={"first": 1, "second": 2}, enqueued=True)
+        with patch.object(ops, "_cleanup") as cleanup, patch.object(ops, "_work") as work:
+            ops._advance(batch)
+            work.assert_not_called()
+            cleanup.assert_called_once_with(batch)
+        self.assertEqual(batch.status, "failed")
+        self.assertEqual(batch.detail, error)
+        self.assertEqual(batch.failures, {1: error, 2: "取消"})
+
+    def test_history_does_not_play_pending_or_unverified_output_paths(self):
+        from voicepack_backend.gsv_task_manager import TaskRecord
+        _, frozen, inventory, path = self.fixture()
+        reference = self.root / "reference.wav"
+        reference.write_bytes(path.read_bytes())
+        error = "常驻 CUDA 运行时实际 UUID 与所选显卡不一致"
+        record = TaskRecord(frozen["task_id"], TaskRequest.from_dict(frozen), self.root,
+                            status=TaskStatus.PAUSED, stage="device", error=error,
+                            outputs=[str(reference), str(path)], result_data=dict(inventory, checkpoint_protocol=1))
+        flow = self.flow()
+        flow._records = lambda kind: [record]
+        with patch.object(flow, "_audio_metadata", return_value=(200, True)) as metadata:
+            item = flow.infer_history()["items"][0]
+            self.assertEqual(item["outputs"], [])
+            self.assertEqual((item["error"], item["stage"]), (error, "device"))
+            metadata.assert_not_called()
+            record.status, record.error = TaskStatus.SUCCEEDED, ""
+            record.result_data["items"][0]["validated"] = True
+            outputs = flow.infer_history()["items"][0]["outputs"]
+            self.assertEqual(outputs, [{"path": str(path), "duration_ms": 200}])
+            metadata.assert_called_once_with(path)
+
+    def test_first_retry_after_reopen_connects_only_frozen_production_slot(self):
+        from voicepack_backend.gsv_task_manager import TaskRecord
+        from voicepack_service import service_main
+        from voicepack_service.ipc_framing import build_req
+        from voicepack_service.training_ops import TrainingOps
+        for scope in ("air", "land", "audition"):
+            with self.subTest(scope=scope), patch.object(service_main, "_air_audio_ops") as air_ops, \
+                    patch.object(service_main, "_land_ops") as land_ops:
+                request = copy.deepcopy(self.base)
+                if scope != "audition":
+                    request.parameters[scope + "_context"] = {"items": [{"item_id": "slot"}]}
+                records = {key: TaskRecord(key, request, self.root) for key in ("old", "retry")}
+                records["old"].status = TaskStatus.PAUSED
+                manager = Manager(None)
+                manager.get = records.get
+                manager.retry = lambda old: "retry"
+                training = TrainingOps(project_ops=SimpleNamespace(), task_manager=manager)
+                training.session = self.session
+                replies = []
+                service_main._dispatch_train(SimpleNamespace(send=replies.append),
+                                             SimpleNamespace(training_ops=training),
+                                             build_req(1, "task.retry", {"task_id": "old"}))
+                self.assertTrue(replies[-1]["ok"], replies[-1])
+                self.assertEqual(replies[-1]["payload"]["task_id"], "retry")
+                self.assertEqual(air_ops.return_value._adoption_instance.call_count, int(scope == "air"))
+                self.assertEqual(land_ops.return_value._adoption_instance.call_count, int(scope == "land"))
 
     def test_shared_adopter_terminal_duplicate_and_default_land_callable(self):
         key, frozen_request, inventory, _path = self.fixture()

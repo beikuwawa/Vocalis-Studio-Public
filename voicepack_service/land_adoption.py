@@ -17,7 +17,7 @@ from pathlib import Path
 from PySide6.QtCore import QObject, QRunnable, QThreadPool, Signal, Slot
 
 from voicepack_backend.storage import object_hash
-from voicepack_backend.gsv_task_contract import ACTIVE_STATUSES, TaskKind, TaskStatus
+from voicepack_backend.gsv_task_contract import TaskKind, TaskStatus
 
 
 class _Signals(QObject):
@@ -87,7 +87,9 @@ class LandAdoption(QObject):
         record = self.manager.get(task_id)
         if record is None or record.request.kind != TaskKind.INFERENCE:
             return
-        if record.status in ACTIVE_STATUSES:
+        # A checkpoint can contain finished WAVs even when the task was cancelled
+        # or paused. Keep it for recovery without adopting it or masking the error.
+        if record.status not in (TaskStatus.SUCCEEDED, TaskStatus.PARTIAL):
             return
         parameters = record.request.parameters
         if parameters.get("production_candidate_batch"):

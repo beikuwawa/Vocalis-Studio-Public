@@ -188,10 +188,8 @@ def _snapshots(project, *, include_packaging=False, directory_authority=False):
     names = ('export_settings.json',)
     if not database:
         names += ('air_voicepack.json',)
-    if not directory_authority:
-        names += ('audio_exports.json',)
-        if not database:
-            names += ('audio_tracks.json',)
+    if not directory_authority and not database:
+        names += ('audio_exports.json', 'audio_tracks.json')
     if include_packaging:
         _no_links(project_record(project, 'packaging.json'))
         names += ('packaging.json',)
@@ -201,7 +199,7 @@ def _snapshots(project, *, include_packaging=False, directory_authority=False):
         paths.append(air_lyrics_path(project))
     snapshots = {str(path): file_hash(path) if path.is_file() else None for path in paths}
     if database:
-        namespaces = ("air",) if directory_authority else ("air", "tracks")
+        namespaces = ("air",) if directory_authority else ("air", "tracks", "exports")
         with audio_state._connection(project) as db:
             revisions = {name: audio_state.read_document(db, name, keys={}).get("revision", 0)
                          for name in namespaces}

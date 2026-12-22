@@ -12,6 +12,7 @@ from .project_paths import project_record
 
 COLLECTIONS = {
     "project": (),
+    "exports": ("records", "pending"),
     "tracks": ("records", "bases", "render_cache"),
     "preparations": ("records", "requests", "candidates"),
     "land": ("slots", "sources", "undo", "retired_slots", "retired_undo"),
@@ -235,8 +236,12 @@ def write_document(db, namespace, value, *, changed=None, removed=None):
         deleted.update(key for key in selected if key not in rows)
         db.executemany("DELETE FROM audio_row WHERE namespace=? AND collection=? AND row_key=?",
                        ((namespace, name, key) for key in deleted))
-        db.executemany(
-            "INSERT OR REPLACE INTO audio_row VALUES (" + ",".join("?" for _ in range(4 + len(FIELDS))) + ")",
+        statement = "INSERT OR REPLACE INTO audio_row VALUES (" + ",".join("?" for _ in range(4 + len(FIELDS))) + ")"
+        if namespace == "exports":
+            statement = ("INSERT INTO audio_row VALUES (" + ",".join("?" for _ in range(4 + len(FIELDS)))
+                         + ") ON CONFLICT(namespace,collection,row_key) DO UPDATE SET "
+                         + ",".join(field + "=excluded." + field for field in ("payload", *FIELDS)))
+        db.executemany(statement,
             ((namespace, name, key, _encode(rows[key]), *_indexed_values(namespace, name, key, rows[key]))
              for key in selected if key in rows and key not in deleted))
 

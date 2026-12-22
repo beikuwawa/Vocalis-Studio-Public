@@ -12,6 +12,8 @@ import re
 import subprocess
 import sys
 import time
+import uuid
+from functools import lru_cache
 from pathlib import Path
 
 
@@ -59,11 +61,65 @@ def selection_from_request(request):
     return dict(selection) if selection else legacy_selection(request.get("parameters", {}), request.get("kind"))
 
 
+def cuda_uuid(value):
+    """Canonical full GPU ID only. CUDA masks may also contain ordinals."""
+    if value is None:
+        return None
+    if isinstance(value, (bytes, bytearray, memoryview)):
+        raw = bytes(value)
+        if len(raw) == 16:
+            return "GPU-" + str(uuid.UUID(bytes=raw)) if any(raw) else None
+        value = raw.rstrip(b"\0").decode("ascii", errors="replace")
+    text = str(value).strip()
+    if text[:4].lower() == "gpu-":
+        text = text[4:]
+    if not re.fullmatch(r"[0-9a-fA-F]{32}|[0-9a-fA-F]{8}(?:-[0-9a-fA-F]{4}){3}-[0-9a-fA-F]{12}", text):
+        return None
+    identity = uuid.UUID(text)
+    return "GPU-" + str(identity) if identity.int else None
+
+
+def cuda_runtime_uuid(properties, index):
+    identity = cuda_uuid(getattr(properties, "uuid", None))
+    if identity:
+        return identity
+    return _driver_uuid(index, os.environ.get("CUDA_VISIBLE_DEVICES"))
+
+
+@lru_cache(maxsize=8)
+def _driver_uuid(index, visible_mask):
+    # One binding per process and visibility mask, including child evidence.
+    # Torch 2.0 through 2.4 lack this binding. Ask the initialized driver for
+    # this *visible* ordinal, never NVML physical device 0 after remapping.
+    import ctypes
+    try:
+        driver = (ctypes.WinDLL("nvcuda.dll") if sys.platform == "win32"
+                  else ctypes.CDLL("libcuda.so.1"))
+        device = ctypes.c_int()
+        raw = (ctypes.c_ubyte * 16)()
+        get_uuid = getattr(driver, "cuDeviceGetUuid_v2", None) or driver.cuDeviceGetUuid
+        if not driver.cuDeviceGet(ctypes.byref(device), index) and not get_uuid(raw, device):
+            return cuda_uuid(bytes(raw))
+    except (AttributeError, OSError):
+        pass
+    return None
+
+
+def verify_cuda_uuid(expected, actual, physical, logical, torch_version, cuda_version):
+    if actual and actual == expected:
+        return
+    reason = "实际 UUID 与所选显卡不一致" if actual else "无法核实实际 UUID"
+    raise RuntimeError("CUDA 运行时%s；所选 UUID=%s，物理编号=%s，实际 UUID=%s，"
+                       "逻辑设备=cuda:%s，PyTorch=%s，CUDA=%s；未切换显卡或 CPU" %
+                       (reason, expected, physical if physical is not None else "未知",
+                        actual or "不可用", logical, torch_version, cuda_version))
+
+
 def selection_key(selection):
     mode = selection.get("mode", "auto")
     identity = selection.get("device_id")
     if mode in ("auto", "cuda") and identity:
-        return identity if str(identity).startswith("GPU-") else ""
+        return cuda_uuid(identity) or (identity if str(identity).startswith("GPU-") else "")
     index = selection.get("cuda_index")
     if mode == "cuda" and type(index) is int and index >= 0:
         return "cuda:%d" % index
@@ -104,7 +160,8 @@ def resolve_device(selection, inventory, cpu_supported=True):
     if mode == "cuda":
         identity = requested.get("device_id")
         if identity:
-            matches = [d for d in devices if d.get("device_id") == identity]
+            identity = cuda_uuid(identity) or identity
+            matches = [d for d in devices if (cuda_uuid(d.get("device_id")) or d.get("device_id")) == identity]
         else:
             index = requested.get("cuda_index")
             if type(index) is not int or index < 0:
@@ -127,14 +184,14 @@ def resolve_device(selection, inventory, cpu_supported=True):
         return {"schema_version": 1, "requested": requested, "mode": "cpu", "name": "CPU", "device_id": "cpu",
                 "physical_index": None, "visible_mask": "-1", "logical_device": "cpu", "total_bytes": 0,
                 "free_bytes": 0, "capability": None, "supported_precisions": ["float32"], "reason": reason}
-    identity = chosen.get("device_id", "")
+    identity = cuda_uuid(chosen.get("device_id")) or chosen.get("device_id", "")
     # UUID masks do not depend on enumeration order or inherited visibility.
     mask = identity if str(identity).startswith("GPU-") else str(chosen["index"])
     expected = requested.get("inventory_fingerprint")
     if mode == "cuda" and not str(identity).startswith("GPU-") and expected and expected != inventory.get("fingerprint"):
         raise DeviceError("设备没有稳定 UUID，且设备列表已变化；请重新确认显卡")
     return {"schema_version": 1, "requested": requested, "mode": "cuda", "name": chosen["name"],
-            "device_id": identity, "physical_index": chosen["index"], "visible_mask": mask, "logical_device": "cuda:0",
+            "device_id": identity, "physical_index": chosen.get("physical_index", chosen["index"]), "visible_mask": mask, "logical_device": "cuda:0",
             "total_bytes": chosen.get("total_bytes", 0), "free_bytes": chosen.get("free_bytes", 0),
             "capability": chosen.get("capability"), "supported_precisions": chosen.get("supported_precisions", []),
             "reason": reason}
@@ -193,10 +250,14 @@ def nvml_auto_device():
             memory = MemoryInfo()
             call("nvmlDeviceGetUUID", handle, identity, ctypes.c_uint(len(identity)))
             call("nvmlDeviceGetMemoryInfo", handle, ctypes.byref(memory))
-            rows.append((memory.free, identity.value.decode("ascii")))
+            device_id = cuda_uuid(identity.value)
+            if not device_id:
+                raise DeviceError("NVML 返回无效的设备 UUID，物理编号=%s" % index)
+            rows.append((memory.free, device_id, index))
         if not rows:
             raise DeviceError("自动模式未找到 NVIDIA CUDA 显卡；请明确选择设备，未切换 CPU")
-        return sorted(rows, key=lambda row: (-row[0], row[1]))[0][1], len(rows)
+        _, device_id, index = min(rows, key=lambda row: (-row[0], row[1]))
+        return device_id, len(rows), index
     finally:
         library.nvmlShutdown()
 
@@ -240,9 +301,7 @@ def probe_devices(gsv_root=None, *, only_cuda_uuid=None, precision_labels=None, 
         try:
             stamp = time.monotonic()
             properties = torch.cuda.get_device_properties(index)
-            uuid = str(getattr(properties, "uuid", "") or "")
-            if uuid and not uuid.startswith("GPU-"):
-                uuid = "GPU-" + uuid
+            uuid = cuda_runtime_uuid(properties, index)
             entry.update(name=properties.name, total_bytes=properties.total_memory, capability=[properties.major, properties.minor],
                          device_id=uuid or "index:%s:%s:%s:%s" % (index, properties.name, properties.total_memory, properties.major),
                          uuid=uuid or None, tests={})

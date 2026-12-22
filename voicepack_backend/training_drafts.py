@@ -1,7 +1,8 @@
 """Share training draft classes and exception identities with the desktop service."""
 
-import sys
+from voicepack_ui import training_drafts as _impl
 
-from voicepack_ui import training_drafts
 
-sys.modules[__name__] = training_drafts
+def __getattr__(name):
+    # A concurrent importer can already hold this module. Keep it in place.
+    return getattr(_impl, name)

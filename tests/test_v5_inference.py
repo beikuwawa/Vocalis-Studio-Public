@@ -4,6 +4,7 @@ import copy
 import json
 import io
 import subprocess
+import sys
 import unittest
 from pathlib import Path
 from types import SimpleNamespace
@@ -240,7 +241,6 @@ class V5Inference(unittest.TestCase):
 
     def test_batch_per_item_failure_can_continue_without_gpu(self):
         root = Path(__file__).resolve().parents[1]
-        runtime = root / "tool/gsv/runtime/python.exe"
         code = """
 import sys
 sys.path.insert(0,sys.argv[1])
@@ -277,7 +277,7 @@ print('batch_partial_validated')
 """
         output = self.project / "generated"
         output.mkdir()
-        run = subprocess.run([str(runtime), "-c", code, str(root), str(output)], capture_output=True, text=True, timeout=30)
+        run = subprocess.run([sys.executable, "-c", code, str(root), str(output)], capture_output=True, text=True, timeout=30)
         self.assertEqual(run.returncode, 0, run.stdout + run.stderr)
         self.assertIn("batch_partial_validated", run.stdout)
 
@@ -303,6 +303,38 @@ print('batch_partial_validated')
         for key, value in (("cfg_rate", 1), ("use_cuda_graph", True), ("sample_steps", 8), ("super_sampling", True)):
             with self.subTest(key=key), self.assertRaises(ValueError):
                 inference_inputs(dict(text="test", prompt_text="ref", **{key: value}), "ref.wav", "v2")
+
+    def test_pending_is_valid_for_recovery_but_never_for_completed_inventories(self):
+        for outcome in ("paused", "cancelled", "interrupted"):
+            with self.subTest(outcome=outcome):
+                saved = inference_checkpoint(self.request, outcome=outcome)
+                checked = validate_inference_items(self.request, saved)
+                self.assertEqual(checked["stats"]["pending"], 1)
+                self.assertFalse(checked["validated"])
+                self.assertFalse(checked["verified_synthesis"])
+        for outcome in ("succeeded", "partial"):
+            with self.subTest(outcome=outcome):
+                saved = inference_checkpoint(self.request, outcome=outcome)
+                with self.assertRaisesRegex(ValueError, "推理逐项状态无效"):
+                    validate_inference_items(self.request, saved)
+
+    def test_frozen_reference_cannot_be_adopted_as_task_output(self):
+        request = self.request
+        reference = self.speaker / "tasks" / request["task_id"] / "reference.wav"
+        self.wav(reference)
+        request["inputs"]["ref_audio_path"] = str(reference)
+        rows = inference_items(request["parameters"])
+        rows[0].update(status="succeeded", audio_path=str(reference), sha256=file_hash(reference))
+        checked = validate_inference_items(request, inference_checkpoint(request, rows, "succeeded"))
+        self.assertEqual(checked["items"][0]["status"], "failed")
+        self.assertIn("参考音频", checked["items"][0]["error"])
+        self.assertEqual(checked["outputs"], [])
+        actual = self.speaker / "audio/generated" / request["task_id"] / "speech.wav"
+        actual.parent.mkdir(parents=True)
+        actual.write_bytes(reference.read_bytes())  # Distinct output files are not screened by content.
+        rows[0]["audio_path"] = str(actual)
+        checked = validate_inference_items(request, inference_checkpoint(request, rows, "succeeded"))
+        self.assertEqual(checked["outputs"], [str(actual.resolve())])
 
     def test_checkpoint_validates_each_success_and_retries_pending_with_context(self):
         request = self.v5_request()
@@ -360,7 +392,7 @@ print('oom_cancel_checkpoint_validated')
 """
         output = self.project / "system-failure"
         output.mkdir()
-        run = subprocess.run([str(root / "tool/gsv/runtime/python.exe"), "-c", code, str(root), str(output)], capture_output=True, text=True, timeout=30)
+        run = subprocess.run([sys.executable, "-c", code, str(root), str(output)], capture_output=True, text=True, timeout=30)
         self.assertEqual(run.returncode, 0, run.stdout + run.stderr)
         self.assertIn("oom_cancel_checkpoint_validated", run.stdout)
 

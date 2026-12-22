@@ -106,6 +106,18 @@ if mode=='checkpoint_input_failure':
     from voicepack_backend.inference import InferenceInputError
     Worker(request_path).failure(InferenceInputError('合成文本不能为空'))
     sys.exit(1)
+if mode in ('device_pause', 'device_pause_no_event'):
+    import io
+    from voicepack_backend.worker import Worker
+    worker = Worker(request_path)
+    worker.stage = 'device_probe'
+    if mode == 'device_pause_no_event':
+        worker.protocol_stream = io.StringIO()  # Exit after the checkpoint, before IPC delivery.
+    worker.failure(RuntimeError('常驻 CUDA 运行时实际 UUID 与所选显卡不一致'))
+    if mode == 'device_pause':
+        worker.stage = 'cleanup'
+        worker.emit('error', '推理逐项状态无效')
+    sys.exit(1)
 rows=[dict(row,status='pending') for row in params['items']]
 folder=pathlib.Path(request['project_path'])/'speakers'/request['speaker_id']/'audio/generated'/request['task_id']
 folder.mkdir(parents=True)
@@ -133,7 +145,10 @@ for index,row in enumerate(rows):
     save('running')
     if mode=='checkpoint_hold':
         while True:time.sleep(.1)
-    if mode=='checkpoint_pause':
+    if mode=='checkpoint_incomplete':
+        event('result',save('succeeded'))
+        sys.exit(0)
+    if mode=='checkpoint_pause' and not request.get('retry_of'):
         if len(rows)>1:rows[1].update(status='failed',error='CUDA out of memory fixture')
         data=save('paused');event('error',data);sys.exit(1)
 data=save('succeeded');event('result',data)
@@ -655,6 +670,9 @@ class TaskManagerTests(unittest.TestCase):
     def checkpoint_request(self, mode="checkpoint_hold"):
         self.worker.write_text(INFERENCE_CHECKPOINT_WORKER, encoding="utf-8")
         request = self.request(mode, kind=TaskKind.INFERENCE)
+        reference = self.root / "ref.wav"
+        reference.write_bytes(b"reference snapshot fixture")
+        request.inputs["ref_audio_path"] = str(reference)
         request.parameters.update(items=[{"item_id": str(i), "index": i, "text": "冻结文本" + str(i)} for i in range(1, 4)],
                                   package_root=str(Path(__file__).resolve().parents[1]),
                                   air_context={"project_id": request.project_id, "language": "zh", "rows": {"1": {"trigger": "radar_lock", "revision": 4}}})
@@ -717,7 +735,56 @@ class TaskManagerTests(unittest.TestCase):
         self.manager.cancel(retry_id)
         retry_id = self.manager.retry_failed_inference(task_id)
         self.assertEqual([row["item_id"] for row in self.manager.get(retry_id).request.parameters["items"]], ["2", "3"])
-        self.manager.cancel(retry_id)
+        self.finish(retry_id)
+        retried = self.manager.get(retry_id)
+        self.assertEqual(retried.status, TaskStatus.SUCCEEDED, retried.error)
+        self.assertEqual([item["item_id"] for item in self.manager.inference_success_items(retry_id)], ["2", "3"])
+        self.assertEqual([item["item_id"] for item in self.manager.inference_success_items(task_id)], ["1"])
+
+    def test_inference_normal_exit_does_not_validate_pending_as_complete(self):
+        task_id = self.manager.submit(self.checkpoint_request("checkpoint_incomplete"))
+        self.finish(task_id)
+        record = self.manager.get(task_id)
+        self.assertEqual(record.status, TaskStatus.FAILED)
+        self.assertIn("推理逐项状态无效", record.error)
+        self.assertFalse(record.result_data["validated"])
+        self.assertFalse(record.result_data["verified_synthesis"])
+        self.assertEqual(record.outputs, [])
+        self.assertEqual(self.manager.inference_success_items(task_id), [])
+
+    def test_inference_device_pause_preserves_first_error_and_frozen_retry(self):
+        for mode in ("device_pause", "device_pause_no_event"):
+            with self.subTest(mode=mode):
+                request = self.checkpoint_request(mode)
+                task_id = self.manager.submit(request)
+                self.finish(task_id)
+                record = self.manager.get(task_id)
+                self.assertEqual(record.status, TaskStatus.PAUSED)
+                self.assertEqual(record.error, "常驻 CUDA 运行时实际 UUID 与所选显卡不一致")
+                self.assertEqual(record.stage, "device_probe")
+                self.assertFalse(record.result_data["verified_synthesis"])
+                self.assertEqual(record.result_data["stats"]["pending"], 3)
+                self.assertEqual(record.result_data["stats"]["succeeded"], 0)
+                self.assertEqual(self.manager.inference_success_items(task_id), [])
+                self.assertEqual(record.outputs, [])
+                request.parameters["items"][0]["text"] = "编辑后的文字"
+                Path(request.inputs["ref_audio_path"]).write_bytes(b"edited after the failed request")
+                retry_id = self.manager.retry_failed_inference(task_id)
+                self.assertNotEqual(retry_id, task_id)
+                self.finish(retry_id)
+                retry = self.manager.get(retry_id)
+                self.assertEqual(retry.retry_of, task_id)
+                self.assertEqual(retry.request.parameters["items"], record.request.parameters["items"])
+                self.assertEqual(retry.request.inputs["ref_audio_sha256"], record.request.inputs["ref_audio_sha256"])
+                reopened = self.make_manager()
+                try:
+                    for identifier in (task_id, retry_id):
+                        saved = reopened.get(identifier)
+                        self.assertEqual(saved.status, TaskStatus.PAUSED)
+                        self.assertEqual((saved.error, saved.stage), (record.error, "device_probe"))
+                        self.assertEqual(saved.result_data["stats"]["pending"], 3)
+                finally:
+                    reopened.dispose()
 
     def test_inference_blank_only_retry_is_failed_and_not_device_pause(self):
         request = self.checkpoint_request("checkpoint_input_failure")
@@ -747,6 +814,7 @@ class TaskManagerTests(unittest.TestCase):
         request.parameters.update(aux_ref_audio_paths=[str(auxiliary)], seed=-1)
         task_id = self.manager.submit(request)
         self.assertEqual(self.manager.submit(request), task_id)
+        self.wait_for(lambda: self.manager.get(task_id).request.inputs.get("ref_audio_sha256"))
         frozen = self.manager.get(task_id).request
         self.assertNotEqual(frozen.parameters["seed"], -1)
         reference.write_bytes(b"changed primary")

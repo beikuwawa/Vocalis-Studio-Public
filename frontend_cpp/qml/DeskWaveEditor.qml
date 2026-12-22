@@ -199,15 +199,24 @@ Item {
                 x: editor.xAt(model.playhead); width: 1; height: parent.height
                 color: Shell.theme.text
             }
+            Rectangle {
+                objectName: "deskHoverCursor"
+                visible: editor.ready && gesture.containsMouse
+                x: gesture.mouseX - width / 2
+                width: 2; height: parent.height
+                color: "#f5c400"
+            }
             MouseArea {
                 id: gesture
                 anchors.fill: parent; enabled: editor.ready
+                hoverEnabled: true; focus: true
                 acceptedButtons: Qt.LeftButton | Qt.MiddleButton; preventStealing: true
                 cursorShape: panning ? Qt.ClosedHandCursor : Qt.CrossCursor
                 property real anchor: 0
                 property real originX: 0
                 property real originFrame: 0
                 property bool panning: false
+                property bool pendingClick: false
                 property real moveLength: 0
                 property bool moving: false
                 onPressed: function(mouse) {
@@ -215,7 +224,9 @@ Item {
                     originX=mouse.x; originFrame=model.viewFirst
                     moveLength = 0; moving = false
                     panning=mouse.button === Qt.MiddleButton || Boolean(mouse.modifiers & Qt.AltModifier)
+                    pendingClick = !panning && !editor.hasSelection
                     if (panning) return
+                    if (pendingClick) return
                     if (editor.hasSelection && Math.abs(mouse.x-editor.xAt(model.selectFirst)) < 9)
                         anchor=model.selectEnd
                     else if (editor.hasSelection && Math.abs(mouse.x-editor.xAt(model.selectEnd)) < 9)
@@ -228,6 +239,14 @@ Item {
                     model.select(anchor, editor.endpoint(mouse.x))
                 }
                 function updateSelection(pixel, released) {
+                    if (pendingClick) {
+                        if (Math.abs(pixel - originX) < 1) {
+                            if (released) model.playAt(editor.frameAt(pixel), editor.loopEnabled)
+                            return
+                        }
+                        pendingClick = false
+                        anchor = editor.endpoint(originX)
+                    }
                     if (!moveLength) {
                         model.select(anchor, editor.endpoint(pixel))
                         return
@@ -251,10 +270,13 @@ Item {
                 }
                 onReleased: function(mouse) {
                     if (!panning) updateSelection(mouse.x, true)
-                    panning=false
-                    editor.commitState()
+                    if (!pendingClick) editor.commitState()
+                    panning = pendingClick = false
                 }
-                onCanceled: { panning=false; editor.commitState() }
+                onCanceled: {
+                    if (!pendingClick) editor.commitState()
+                    panning = pendingClick = false
+                }
                 onWheel: function(wheel) {
                     const horizontal = wheel.angleDelta.x || (wheel.modifiers & Qt.ShiftModifier ? wheel.angleDelta.y : 0)
                     if (horizontal) model.view(Math.round(model.viewFirst-horizontal/120*editor.span/5),editor.span)
@@ -262,13 +284,15 @@ Item {
                     wheel.accepted=true; wheelCommit.restart()
                 }
                 Keys.onPressed: function(event) {
-                    if (event.key === Qt.Key_Space) model.togglePlayback(editor.loopEnabled)
+                    if (event.key === Qt.Key_Space && !event.modifiers) {
+                        if (!event.isAutoRepeat) model.togglePlayback(editor.loopEnabled)
+                    }
                     else if (event.matches(StandardKey.Undo)) editor.undoEdit()
                     else if (event.matches(StandardKey.Redo)) editor.redoEdit()
                     else return
                     event.accepted=true
                 }
-                Accessible.name: "拖动框选，拖动选区内部移动选区，滚轮缩放，中键或 Alt 拖动平移"
+                Accessible.name: "无选区时单击定位试听，空格播放或暂停，拖动框选，拖动选区内部移动选区，滚轮缩放，中键或 Alt 拖动平移"
             }
             MouseArea {
                 anchors.fill: parent
@@ -293,7 +317,7 @@ Item {
             Action {
                 objectName: "deskPlay"; label: (model.playing ? "■ " : "▶ ") + "播放"
                 enabled: editor.ready
-                onActivated: model.togglePlayback(editor.loopEnabled)
+                onActivated: { gesture.forceActiveFocus(); model.togglePlayback(editor.loopEnabled) }
             }
             Action {
                 label: "适应窗口"; enabled: editor.ready

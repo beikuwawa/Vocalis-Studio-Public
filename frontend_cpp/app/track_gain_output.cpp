@@ -45,7 +45,7 @@ void TrackGainOutput::playClip(quint64 request, const QString& path, int startMs
 }
 
 void TrackGainOutput::playDraft(quint64 request, QAudioFormat format, qint64 firstFrame,
-                                qint64 endFrame, bool repeat, FrameReader readFrames) {
+                                qint64 endFrame, bool repeat, qint64 loopFirst, FrameReader readFrames) {
   stopClip();
   request_ = request;
   format_ = format;
@@ -53,6 +53,7 @@ void TrackGainOutput::playDraft(quint64 request, QAudioFormat format, qint64 fir
       format.sampleFormat() != QAudioFormat::Float || !readFrames)
     return fail(tr("The selected audio range is invalid."));
   first_frame_ = next_frame_ = firstFrame;
+  loop_first_ = loopFirst;
   end_frame_ = endFrame;
   draft_reader_ = std::move(readFrames);
   repeat_ = repeat;
@@ -92,7 +93,7 @@ qint64 TrackGainOutput::readData(char* output, qint64 bytes) {
     while (written < available) {
       if (next_frame_ == end_frame_) {
         if (!repeat_) break;
-        next_frame_ = first_frame_;
+        next_frame_ = loop_first_;
       }
       const qint64 n = std::min(available - written, end_frame_ - next_frame_);
       draft_reader_(reinterpret_cast<float*>(output) + written * format_.channelCount(), next_frame_, n);
@@ -143,8 +144,9 @@ void TrackGainOutput::updateTransport() {
   qint64 audible = std::max(first_frame_, next_frame_ - queued);
   if (draft_reader_) {
     const qint64 played = std::max<qint64>(0, submitted_frames_ - queued);
-    audible = first_frame_ + (repeat_ ? played % (end_frame_ - first_frame_)
-                                      : std::min(played, end_frame_ - first_frame_));
+    // A seek changes the first pass, not the range played on subsequent loops.
+    audible = repeat_ ? loop_first_ + (first_frame_ - loop_first_ + played) % (end_frame_ - loop_first_)
+                      : std::min(first_frame_ + played, end_frame_);
     emit draftPosition(request_, audible);
   }
   const int position = int(audible * 1000 / format_.sampleRate());

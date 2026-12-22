@@ -41,11 +41,12 @@ def assert_execution_device(torch_module=None):
         properties = torch_module.cuda.get_device_properties(0)
         if properties.name != info["name"]:
             raise RuntimeError("实际CUDA设备名称与冻结设备记录不一致")
-        uuid = str(getattr(properties, "uuid", "") or "")
-        if uuid and not uuid.startswith("GPU-"):
-            uuid = "GPU-" + uuid
-        if uuid and str(info.get("device_id", "")).startswith("GPU-") and uuid != info["device_id"]:
-            raise RuntimeError("实际CUDA设备UUID与冻结设备记录不一致")
+        from .devices import cuda_runtime_uuid, cuda_uuid, verify_cuda_uuid
+        uuid = cuda_runtime_uuid(properties, 0)
+        expected = cuda_uuid(info.get("device_id"))
+        if expected and uuid != expected:
+            verify_cuda_uuid(expected, uuid, info.get("physical_index"), 0,
+                             torch_module.__version__, torch_module.version.cuda)
         info.update(actual_device="cuda:0", actual_device_name=properties.name,
                     actual_uuid=uuid or None, actual_visible_count=count)
     elif count or torch_module.cuda.is_available():

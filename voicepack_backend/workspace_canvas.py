@@ -303,11 +303,11 @@ def _production_station(root, config):
     db = audio_state.database_path(root)
     store = project_record(root, config["category"] + "_voicepack.json")
     files = [project_descriptor_path(root), project_record(root, "export_settings.json"),
-             project_record(root, "audio_exports.json"), db, audio_state.activation_path(db)]
+             db, audio_state.activation_path(db)]
     if audio_state.enabled(root):
         files.extend([Path(str(db) + "-wal"), store.with_name(config["category"] + "_lyrics_state.json")])
     else:
-        files.extend([store, project_record(root, "audio_tracks.json")])
+        files.extend([store, project_record(root, "audio_tracks.json"), project_record(root, "audio_exports.json")])
     key = (root, config.get("project_id"), config.get("language"), production_groups(config),
            tuple(_stamp(path) for path in files))
     cached = _production_cache

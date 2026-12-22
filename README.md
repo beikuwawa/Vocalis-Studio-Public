@@ -5,9 +5,9 @@
 <h1 align="center">Vocalis Studio</h1>
 <p align="center"><strong>简化你制作流程的战争雷霆语音包制作平台</strong></p>
 <p align="center">
-  <a href="https://github.com/beikuwawa/Vocalis-Studio-Public/releases/tag/v1-build.110">下载 Windows 测试版</a> ·
+  <a href="https://github.com/beikuwawa/Vocalis-Studio-Public/releases/tag/v1-build.116">下载 Windows 测试版</a> ·
   <a href="#第一次导出一句语音">快速上手</a> ·
-  <a href="https://github.com/beikuwawa/Vocalis-Studio-Public/releases/download/v1-build.110/Vocalis-Studio-Guide-zh-CN.html">离线使用说明</a> ·
+  <a href="https://github.com/beikuwawa/Vocalis-Studio-Public/releases/download/v1-build.116/Vocalis-Studio-Guide-zh-CN.html">离线使用说明</a> ·
   <a href="https://github.com/beikuwawa/Vocalis-Studio-Public/issues">反馈问题</a>
 </p>
 
@@ -15,11 +15,11 @@ Vocalis Studio 把游戏里的语音按触发场景排好。比如炮兵回复�
 
 ![陆战语音工作台。左侧按车组和无线电分类，中间选择炮兵的「明白」，右侧查看三条音轨和选区工具。](docs/workbench.png)
 
-> **公开测试版 · ver 1（build 110）**　打开[预发布下载页](https://github.com/beikuwawa/Vocalis-Studio-Public/releases/tag/v1-build.110)，在 Assets 下下载 Windows 程序和图文手册。无需登录 GitHub。
+> **公开测试版 · ver 1（build 116）**　打开[预发布下载页](https://github.com/beikuwawa/Vocalis-Studio-Public/releases/tag/v1-build.116)，在 Assets 下下载 Windows 程序和图文手册。无需登录 GitHub。
 
 ## 第一次导出一句语音
 
-1. **准备程序。** 使用 Windows 10 或 11 x64，安装 [Microsoft Visual C++ v14 x64 运行库](https://aka.ms/vc14/vc_redist.x64.exe)。在 [Releases](https://github.com/beikuwawa/Vocalis-Studio-Public/releases/tag/v1-build.110) 中选择标有 **Pre-release** 的测试版，下载 Windows 程序 `Vocalis-Studio-ver-1.exe` 和图文手册 `Vocalis-Studio-Guide-zh-CN.html`。运行便携版无需另装 Python 或下载源码。
+1. **准备程序。** 使用 Windows 10 或 11 x64，安装 [Microsoft Visual C++ v14 x64 运行库](https://aka.ms/vc14/vc_redist.x64.exe)。在 [Releases](https://github.com/beikuwawa/Vocalis-Studio-Public/releases/tag/v1-build.116) 中选择标有 **Pre-release** 的测试版，下载 Windows 程序 `Vocalis-Studio-ver-1.exe` 和图文手册 `Vocalis-Studio-Guide-zh-CN.html`。运行便携版无需另装 Python 或下载源码。
 2. **打开工作台。** 把 EXE 放到可写的独立文件夹，双击并确认首次安装。在首页「工具调用」中点「打开工具总览 → 语音工作台」，新建陆战项目，制作范围可先只选「车组」。
 3. **拖入并试听。** 在炮兵分类 `artillery` 搜索 `understood`，选择「明白」。把一段 WAV 拖到 v1，点开波形试听。要去掉前后空白，框选想留下的部分，点「保留选区」。
 4. **导出 WAV。** 点这一行的「导出」，再点「打开成品」。这条录音会按游戏使用的名字保存到项目下的 `导出成品/车组/artillery/`。

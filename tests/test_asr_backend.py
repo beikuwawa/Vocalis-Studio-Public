@@ -314,6 +314,54 @@ class AsrFixture(unittest.TestCase):
         self.assertIn("partial not confirmed", result["errors"])
         guard.assert_called_once_with(str(self.project), "speaker_one", str(source), "project_one")
 
+    def test_funasr_loads_all_three_local_models_without_checking_for_updates(self):
+        class AutoModel:
+            def __init__(self, **kwargs):
+                self.kwargs = kwargs
+                self.model, self.vad_model, self.punc_model = object(), object(), object()
+
+            def generate(self, **kwargs):
+                raise AssertionError("loading must not start recognition")
+
+        omega = SimpleNamespace(load=lambda _: {"model": "fixture"}, to_container=lambda cfg, resolve: cfg)
+        auto = SimpleNamespace(auto_model=SimpleNamespace())
+        utils = SimpleNamespace(install_model_requirements=SimpleNamespace())
+        sdk = SimpleNamespace(AutoModel=AutoModel, auto=auto, utils=utils)
+        modules = {"funasr": sdk, "funasr.auto": auto, "funasr.auto.auto_model": auto.auto_model,
+                   "funasr.utils": utils, "funasr.utils.install_model_requirements": utils.install_model_requirements,
+                   "torch": SimpleNamespace(), "omegaconf": SimpleNamespace(OmegaConf=omega)}
+        for version in ("1.0.27", "1.3.22"):
+            resolved = self.check(engine="funasr", compute_type="float32")["resolved"]
+            caps = {"funasr": version, "compute_types_cpu": ["float32"], "_dll_handles": []}
+            with self.subTest(version=version), patch.dict("sys.modules", modules), \
+                    patch.object(asr, "asr_capabilities", return_value=caps), \
+                    patch.object(asr, "_strict_funasr_load") as strict:
+                model = asr.load_engine(resolved)
+                self.assertTrue(model.kwargs["disable_update"])
+                for cfg in (model.kwargs, model.kwargs["vad_kwargs"], model.kwargs["punc_kwargs"]):
+                    self.assertIn("model_conf", cfg)
+                    self.assertNotIn("init_param", cfg)
+                self.assertEqual([call.args for call in strict.call_args_list], [
+                    (component, str(Path(resolved[key]) / "model.pt"))
+                    for component, key in ((model.model, "model_path"), (model.vad_model, "vad_path"),
+                                           (model.punc_model, "punc_path"))])
+
+    def test_funasr_probes_use_the_same_engine_contract_as_recognition(self):
+        from voicepack_backend.local_gsv_probe import _check_funasr_interface
+
+        registry = dict.fromkeys(("Paraformer", "FsmnVADStreaming", "CTTransformer"))
+        sdk = SimpleNamespace(AutoModel=SimpleNamespace(generate=lambda: None))
+        register = SimpleNamespace(tables=SimpleNamespace(model_classes=registry))
+        with patch.dict("sys.modules", {"funasr": sdk, "funasr.register": register}), \
+                patch("importlib.metadata.version", return_value="1.3.22"):
+            _check_funasr_interface()
+            del registry["CTTransformer"]
+            with self.assertRaisesRegex(ValueError, "CTTransformer"):
+                _check_funasr_interface()
+            sdk.AutoModel.generate = None
+            with self.assertRaisesRegex(ValueError, "1.3.22.*generate"):
+                _check_funasr_interface()
+
     def test_funasr_auto_model_does_not_receive_duplicate_key_cfg(self):
         calls = []
         def generate(**kwargs):

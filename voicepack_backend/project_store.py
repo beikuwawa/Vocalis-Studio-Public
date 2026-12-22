@@ -1,7 +1,8 @@
 """Share the existing project storage implementation with the desktop service."""
 
-import sys
+from voicepack_ui import project_store as _impl
 
-from voicepack_ui import project_store
 
-sys.modules[__name__] = project_store
+def __getattr__(name):
+    # A concurrent importer can already hold this module. Keep it in place.
+    return getattr(_impl, name)

@@ -59,6 +59,17 @@ def _torch_report(torch):
     return result
 
 
+def _check_funasr_interface():
+    from funasr import AutoModel
+    from funasr.register import tables
+
+    if not callable(getattr(AutoModel, "generate", None)):
+        raise ValueError(f"FunASR {importlib.metadata.version('funasr')} 缺少 AutoModel.generate 接口。")
+    missing = {"Paraformer", "FsmnVADStreaming", "CTTransformer"} - tables.model_classes.keys()
+    if missing:
+        raise ValueError("FunASR 未注册所需的模型实现：" + "、".join(sorted(missing)))
+
+
 def _asr(profile, failures, versions, runtime):
     from voicepack_backend.asr import MODEL_NAMES, _funasr_assets
 
@@ -76,8 +87,11 @@ def _asr(profile, failures, versions, runtime):
     if not funasr_errors:
         _imports(("torch", "torchaudio", "funasr"), failures, versions)
         funasr_errors.extend(failures[name] for name in ("torch", "torchaudio", "funasr") if name in failures)
-        if "funasr" not in failures and importlib.metadata.version("funasr") != "1.0.27":
-            funasr_errors.append("当前 FunASR 适配器需要 1.0.27。")
+        if not funasr_errors:
+            try:
+                _check_funasr_interface()
+            except (ValueError, ImportError, AttributeError) as exc:
+                funasr_errors.append(str(exc))
     if not whisper_errors:
         _imports(("faster_whisper", "ctranslate2"), failures, versions)
         whisper_errors.extend(failures[name] for name in ("faster_whisper", "ctranslate2") if name in failures)
@@ -125,16 +139,7 @@ def _asr_selection(profile, selection):
         import torch
         if not selection.get("verified_funasr_interface"):
             import torchaudio
-            from funasr import AutoModel
-            from funasr.register import tables
-
-            version = importlib.metadata.version("funasr")
-            if version != "1.0.27" or not callable(getattr(AutoModel, "generate", None)):
-                raise ValueError(f"FunASR {version} 缺少已适配的 1.0.27 AutoModel.generate 接口。")
-            models = {"Paraformer", "FsmnVADStreaming", "CTTransformer"}
-            missing = models - tables.model_classes.keys()
-            if missing:
-                raise ValueError("FunASR 未注册所需的模型实现：" + "、".join(sorted(missing)))
+            _check_funasr_interface()
     elif engine == "qwen_asr":
         import torch
         if standalone and profile.get("package_engine") == engine and device == "capabilities":

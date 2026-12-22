@@ -83,7 +83,7 @@ class AirAudioOps(LandOps):
     def _audio_item(row):
         return air.air_audio_item(row)
 
-    def _export_directories(self, project, settings, rows, config):
+    def _export_directories(self, project, settings, rows, config, store):
         from voicepack_backend.product_context import export_paths
 
         return {key: path.parent for key, path in export_paths(project, settings, rows, config).items()}

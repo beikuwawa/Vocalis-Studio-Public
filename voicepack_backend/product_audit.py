@@ -61,7 +61,8 @@ def _is_export_manifest(path, export_id, project_id, cached, headers):
     return owned
 
 
-def _inventory(root, cancelled, *, air_source=None, kill_names=(), bank_dir=None, selected_directories=None):
+def _inventory(root, cancelled, *, air_source=None, kill_names=(), bank_dir=None, selected_directories=None,
+               export_dirs=()):
     """One local export tree only. Internal publication/backup trees stay private."""
     files, errors, directories = [], [], []
     pending = [root] if selected_directories is None else sorted(selected_directories)
@@ -95,7 +96,8 @@ def _inventory(root, cancelled, *, air_source=None, kill_names=(), bank_dir=None
                             errors.append({'status': 'conflict', 'current_path': str(path),
                                            'message': 'linked_entry'})
                         elif stat.S_ISDIR(value.st_mode):
-                            if selected_directories is None and path != bank_dir and (directory != air_source or entry.name != '.backups'):
+                            if (selected_directories is None and path != bank_dir
+                                    and not (entry.name == '.backups' and directory in export_dirs)):
                                 pending.append(path)
                         elif stat.S_ISREG(value.st_mode):
                             files.append(path)
@@ -157,7 +159,8 @@ def audit_products(project, settings, rows, config, paths, header_reader, *, pre
                              for target in targets)
         # Legacy layouts store the inputs in the language directory itself.
         scope = air_source.parent if air_source.name == 'all' else air_source
-        inventory, errors, directories = _inventory(scope, cancelled, air_source=air_source,
+        export_dirs = {air_source}
+        inventory, errors, directories = _inventory(scope, cancelled, air_source=air_source, export_dirs=export_dirs,
                                                    kill_names=kill_names, bank_dir=root / 'Bank')
         directories = sorted({*directories, str(root), str(air_source)})
     else:
@@ -166,12 +169,12 @@ def audit_products(project, settings, rows, config, paths, header_reader, *, pre
         from .land_display_groups import production_groups
         scope = (getattr(paths, 'directories', None) if config.get('category') == 'land'
                  and len(production_groups(config)) == 1 else None)
-        inventory, errors, directories = _inventory(root, cancelled, bank_dir=root / 'Bank',
+        export_dirs = {path.parent for _, path in expected.values()}
+        inventory, errors, directories = _inventory(root, cancelled, bank_dir=root / 'Bank', export_dirs=export_dirs,
                                                     selected_directories=scope)
     actual_paths = defaultdict(list)
     misplaced = defaultdict(list)
     warnings = []
-    export_dirs = {air_source} if air_source else {path.parent for _, path in expected.values()}
     for path in inventory:
         if path.parent == air_source and path.name.casefold() in kill_names:
             kill_candidates.append(path)

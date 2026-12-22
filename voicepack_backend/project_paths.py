@@ -222,13 +222,16 @@ def identity_evidence(root, descriptor):
     from . import audio_state
     sql_audio = audio_state.enabled(root)
     if sql_audio:
-        identity = audio_state.read_index(root, "project").get("project_id")
+        audio_project = audio_state.read_index(root, "project")
+        identity = audio_project.get("project_id")
         if not identity:
             raise ProjectPathError("项目音轨数据库缺少项目 ID")
         found["audio_state.sqlite"] = safe_id(identity, "项目 ID")
     for name in RECORDS:
         if sql_audio and name in ("audio_tracks.json", "audio_preparations.json",
                                   "land_voicepack.json", "air_voicepack.json"):
+            continue
+        if sql_audio and name == "audio_exports.json" and audio_project.get("exports_version") == 1:
             continue
         candidates = [root / name, root / "项目内部" / RECORDS[name] / name]
         if name in resources:

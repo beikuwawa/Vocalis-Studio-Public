@@ -413,6 +413,14 @@ PeaksData DeskWaveModel::peaks(int columns, bool overview) const {
 void DeskWaveModel::togglePlayback(bool loop) {
   if (playing_) { stop(); return; }
   if (!pcm_) return;
+  const auto resume = playhead_ < length_ ? playhead_ : 0;
+  startPlayback(selEnd_ > selFirst_ ? selFirst_ : resume, loop);
+}
+void DeskWaveModel::playAt(qint64 frame, bool loop) {
+  if (!pcm_ || selEnd_ > selFirst_) return;
+  startPlayback(std::clamp(frame, viewFirst_, viewEnd_ - 1), loop);
+}
+void DeskWaveModel::startPlayback(qint64 begin, bool loop) {
   if (!audioThread_) {
     audioThread_ = std::make_unique<QThread>();
     output_ = new TrackGainOutput();
@@ -429,16 +437,17 @@ void DeskWaveModel::togglePlayback(bool loop) {
     });
     audioThread_->start();
   }
-  error_.clear(); emit sourceChanged();
+  if (!error_.isEmpty()) { error_.clear(); emit sourceChanged(); }
   const bool selection = selEnd_ > selFirst_;
-  const auto begin = selection ? selFirst_ : 0;
+  const auto loopFirst = selection ? selFirst_ : 0;
   const auto end = selection ? selEnd_ : length_;
   playhead_ = begin; emit playheadChanged();
-  playing_ = true; emit playingChanged();
+  if (!playing_) { playing_ = true; emit playingChanged(); }
   const auto id = ++playRequest_;
-  QMetaObject::invokeMethod(output_, [out=output_, id, pcm=pcm_, ramps=ramps_, offset=origin_, base=sourceGain_, begin,end,loop] {
+  QMetaObject::invokeMethod(output_, [this, out=output_, id, pcm=pcm_, ramps=ramps_, offset=origin_, base=sourceGain_, begin,end,loop,loopFirst] {
+    if (id != playRequest_) return;  // Skip queued seeks superseded before the sink starts.
     const int channels = pcm->format.channelCount();
-    out->playDraft(id, pcm->format, begin, end, loop, [pcm,ramps,offset,base,channels](float* dst, qint64 first, qint64 count) {
+    out->playDraft(id, pcm->format, begin, end, loop, loopFirst, [pcm,ramps,offset,base,channels](float* dst, qint64 first, qint64 count) {
       const qint64 abs = offset + first;
       const float* src = pcm->samples.constData() + abs * channels;
       if (ramps.isEmpty() && base == 1) { std::memcpy(dst,src,size_t(count * channels) * sizeof(float)); return; }

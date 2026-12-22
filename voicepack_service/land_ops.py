@@ -81,14 +81,24 @@ def _unedited_directory_snapshot(item, track):
             and not (track or {}).get("edit_revision") and not (track or {}).get("gain_db"))
 
 
-def _row_projection(item_id, row):
+def _audio_row_projection(item_id, row):
+    # 局部提交读的是原始槽位。台词、修订和就绪状态只由说话人/语种投影提供。
     audio = row.get("current_audio")
     audio = audio if isinstance(audio, dict) else {}
     return {
         "item_id": item_id,
+        "family_id": str(row.get("family_id") or ""),
+        "has_audio": bool(audio),
+        "audio_id": str(audio.get("audio_id") or ""),
+        "audio_state": str(audio.get("state") or ""),
+    }
+
+
+def _row_projection(item_id, row):
+    return {
+        **_audio_row_projection(item_id, row),
         "group_id": str(row.get("group_id") or ""),
         "section": str(row.get("section") or ""),
-        "family_id": str(row.get("family_id") or ""),
         "filename": str(row.get("filename") or ""),
         "description": str(row.get("description") or ""),
         "text": str(row.get("text") or ""),
@@ -100,9 +110,6 @@ def _row_projection(item_id, row):
         "status": str(row.get("status") or ""),
         # 后端原文（last_error）留在服务端进日志，前端只拿"有没有错"，与 flow.* 同口径。
         "error_present": bool(row.get("last_error")),
-        "has_audio": bool(audio),
-        "audio_id": str(audio.get("audio_id") or ""),
-        "audio_state": str(audio.get("state") or ""),
     }
 
 
@@ -1539,9 +1546,9 @@ class LandOps:
         return land_audio_item(row)
 
     @staticmethod
-    def _export_directories(project, settings, rows, config):
+    def _export_directories(project, settings, rows, config, store):
         from voicepack_backend.export_settings import land_export_directories
-        return land_export_directories(project, settings, rows)
+        return land_export_directories(project, settings, rows, store=store)
 
     @staticmethod
     def _accept_preparation_item(item):
@@ -1719,7 +1726,7 @@ class LandOps:
 
     def _export_plan(self, project, store, item_ids, *, direct_track_export, config):
         from voicepack_backend.audio_export import item_export_key
-        from voicepack_backend.audio_tracks import read_selected_tracks, track_record_is_current
+        from voicepack_backend.audio_tracks import read_raw_track_records, read_selected_tracks, track_record_is_current
 
         wanted = None if item_ids is None else set(item_ids)
         rows, blocked = [], []
@@ -1741,12 +1748,13 @@ class LandOps:
 
         settings = self._audio_settings(project, for_delivery=True)
         try:
-            routes = self._export_directories(project, settings, rows, config)
+            routes = self._export_directories(project, settings, rows, config, store)
         except (ValueError, OSError) as exc:
             raise ProjectOpsError("land_export_failed", {"detail": str(exc)})
         try:
             audio_items = {row["item_id"]: self._audio_item(row) for row in rows}
-            tracks = read_selected_tracks(project, (item_export_key(item) for item in audio_items.values()))
+            reader = read_raw_track_records if direct_track_export else read_selected_tracks
+            tracks = reader(project, (item_export_key(item) for item in audio_items.values()))
         except (OSError, ValueError, KeyError) as exc:
             raise ProjectOpsError("land_export_failed", {"detail": str(exc)}) from exc
 
@@ -1772,7 +1780,22 @@ class LandOps:
         from voicepack_backend.land_display_groups import production_groups
         groups = production_groups(self._require_session()["config"])
         lyrics_scope = self._lyrics_scope()
-        return lambda: self._initialized_store(project, groups=groups, lyrics_scope=lyrics_scope)
+        return lambda: self._initialized_store(project, groups=groups, lyrics_scope=lyrics_scope, raw=True)
+
+    @staticmethod
+    def _resolve_export_items(project, items):
+        # The conflict preview needs identities only. Project paths are materialized
+        # from the same snapshot, only for files actually going to publication.
+        from voicepack_backend.audio_tracks import selected_track_view
+        from voicepack_backend.project_relocation import audio_item_view, project_path_context
+
+        tracks = selected_track_view(project, {row["item_id"]: row["track"] for row in items})
+        context = project_path_context(project)
+        for row in items:
+            row["track"] = tracks[row["item_id"]]
+            if row["item"].get("scope") == "land":
+                row["item"] = audio_item_view(project, row["item"], _context=context)
+        context.verify_unchanged()
 
     def export_preview(self, payload, reply=None):
         return self._export_request(payload, reply, preview=True)
@@ -1793,6 +1816,9 @@ class LandOps:
                 except (ValueError, OSError):
                     pass
         overwrite = payload.get("overwrite") is True
+        skip_existing = payload.get("skip_existing") is True
+        if overwrite and skip_existing:
+            raise ProjectOpsError("bad_params", {"field": "overwrite/skip_existing"})
 
         def prepare():
             store = read_store()
@@ -1803,10 +1829,12 @@ class LandOps:
                 direct_track_export=True, config=config)
             if preview:
                 return self._export_summary(items, blocked), None
-            result, groups = self._prepare_export_groups(settings, items, blocked, overwrite)
+            result, groups = self._prepare_export_groups(settings, items, blocked, overwrite, skip_existing)
             if groups:
                 from voicepack_service.track_delivery_preparation import await_current
-                await_current(project, items, settings)
+                selected_items = [row for _, group, _ in groups[0] for row in group]
+                self._resolve_export_items(project, selected_items)
+                await_current(project, selected_items, settings)
             return result, groups
 
         def dispatch(outcome):
@@ -1818,7 +1846,8 @@ class LandOps:
                     if (self._project_path() != project or self._require_session()["config"]["project_id"] !=
                             config["project_id"] or self._session_speaker() != speaker):
                         raise ProjectOpsError("project_invalid", {"detail": "准备导出时项目或说话人已更换"})
-                    jobs = self._start_export_groups(project, scope, True, overwrite, protected, prepared)
+                    jobs = self._start_export_groups(project, scope, True, overwrite, protected, prepared,
+                                                     skipped=result["skipped"])
                 result.update(started=bool(jobs), jobs=jobs, run_id=jobs[0]["run_id"] if jobs else "")
             return dict(result, **scope) if config["category"] == "air" else result
 
@@ -1839,8 +1868,9 @@ class LandOps:
                 "blocked": blocked[:50], "blocked_count": len(blocked)}
 
     @staticmethod
-    def _prepare_export_groups(settings, items, blocked, overwrite):
+    def _prepare_export_groups(settings, items, blocked, overwrite, skip_existing=False):
         result = {"started": False, "jobs": [], "ready": len(items), "conflicts": 0,
+                  "added": 0, "overwritten": 0, "skipped": 0, "failures": 0,
                   "blocked": blocked[:50], "blocked_count": len(blocked)}
         if not items:
             return result, None
@@ -1852,33 +1882,38 @@ class LandOps:
             groups.setdefault(entry["destination"], []).append(entry)
         prepared, conflicts = [], []
         for destination, group in groups.items():
-            expected, names = {}, []
+            expected, names, selected = {}, [], []
             for entry in group:
                 target = Path(entry["target"])
                 if entry["exists"]:
                     if not target.is_file():
                         raise ProjectOpsError("land_export_failed",
                                               {"detail": "导出目标不是普通文件：%s" % target})
+                    if skip_existing:
+                        result["skipped"] += 1
+                        continue
                     if overwrite:
                         expected[str(target)] = file_hash(target)
                     names.append(entry["filename"])
                 else:
                     expected[str(target)] = None
-            prepared.append((destination, group, expected))
+                selected.append(entry)
+            if selected:
+                prepared.append((destination, selected, expected))
             conflicts.extend(names)
         if conflicts and not overwrite:
             result.update(conflicts=len(conflicts), conflict_names=conflicts[:50])
             return result, None
-        return result, (prepared, settings)
+        return result, (prepared, settings) if prepared else None
 
-    def _start_export_groups(self, project, scope, direct_track_export, overwrite, protected, package):
+    def _start_export_groups(self, project, scope, direct_track_export, overwrite, protected, package, *, skipped):
         prepared, settings = package
         coordinator = self._coordinator_instance()
         project_id, speaker = scope["project_id"], scope["speaker_id"]
         jobs = []
         identities = [entry["item_id"] for _, group, _ in prepared for entry in group]
         run_scope = dict(scope, item_id=identities[0] if len(identities) == 1 else "")
-        run = {"id": uuid.uuid4().hex, "total": len(identities),
+        run = {"id": uuid.uuid4().hex, "total": len(identities), "overwritten": 0, "skipped": skipped,
                "progress": {}, "pending": set(), "files": 0, "failures": 0, "cancelled": False,
                "errors": [], "destinations": [d for d, _, _ in prepared], "item_ids": identities,
                "context": run_scope}
@@ -1960,6 +1995,7 @@ class LandOps:
         if error and not cancelled:
             failed = max(failed, job["count"] - done)
         run["files"] += done
+        run["overwritten"] += sum(bool(row.get("previous_target_sha256")) for row in manifest.get("items") or ())
         run["failures"] += failed
         run["cancelled"] |= cancelled
         detail = error or (failures[0].get("error") if failures else "")
@@ -1971,6 +2007,8 @@ class LandOps:
             self._emit("land.export.done", {"job_id": identifier, "run_id": run["id"],
                 "destination": "、".join(run["destinations"]), "destinations": run["destinations"],
                 "files": run["files"], "failures": run["failures"], "cancelled": run["cancelled"],
+                "added": run["files"] - run["overwritten"], "overwritten": run["overwritten"],
+                "skipped": run["skipped"],
                 "detail": "；".join(run["errors"]), "item_ids": run["item_ids"], **run["context"]})
 
     def _preparation_changed(self, project_path, key, record):
@@ -2025,7 +2063,7 @@ class LandOps:
             row = store["items"].get(item_id)
             if (state == "ready" and record.get("track_id") and row is not None
                     and (row.get("current_audio") or {}).get("audio_id") == item.get("audio_id")):
-                linked["item"] = dict(_row_projection(item_id, row), confirmed=True)
+                linked["item"] = dict(_audio_row_projection(item_id, row), confirmed=True)
         self._emit("land.audio.changed", {
             "item_id": item_id,
             "task_id": str(item.get("task_id") or ""),
@@ -2537,7 +2575,7 @@ class LandOps:
             finish_generated_candidate(project, item, commit=False)
             raise ProjectOpsError("land_audio_import_failed", {"detail": "音轨准备任务未启动；原音轨已保留"})
         return {"revision": _int(store.get("revision")),
-                "item": _row_projection(item_id, row),
+                "item": _audio_row_projection(item_id, row),
                 "job_id": job,
                 **({"staged_import": True} if staged else {}),
                 "state": "preparing" if job else "pending"}
@@ -2692,7 +2730,7 @@ class LandOps:
                 row = updated["items"].get(item_id)
                 if row is None:
                     continue
-                items.append(_row_projection(item_id, row))
+                items.append(_audio_row_projection(item_id, row))
                 item = land_audio_item(row)
                 if not item:
                     continue
@@ -3209,7 +3247,7 @@ class LandOps:
                 self._coordinator.refresh_track(project, record["source_item"], record, notify=False)
         committed = {record["item_id"] for record in store["committed_tracks"]}
         return {"revision": _int(store.get("revision")), "applied": list(applied),
-                "items": [dict(_row_projection(key, store["items"][key]), confirmed=key in committed)
+                "items": [dict(_audio_row_projection(key, store["items"][key]), confirmed=key in committed)
                           for key in applied],
                 "jobs": [], "committed": True}
 
@@ -3247,7 +3285,7 @@ class LandOps:
                 "preparation_purpose": "land_locked_source",
             })
             return {"revision": _int(updated.get("revision")), "applied": applied,
-                    "items": [_row_projection(key, row) for key, row in zip(applied, rows)],
+                    "items": [_audio_row_projection(key, row) for key, row in zip(applied, rows)],
                     "jobs": [job] if job else []}
         applied, items, jobs = [], [], []
         for spec in specs:

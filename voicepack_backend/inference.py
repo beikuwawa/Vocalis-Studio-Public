@@ -646,6 +646,12 @@ def validate_inference_items(request, result, allow_pending=True, project_root=N
     if not isinstance(rows, list) or len(rows) != len(frozen):
         raise ValueError("推理结果缺少冻结条目")
     seen, validated = set(), copy.deepcopy(rows)
+    allow_pending = allow_pending and result.get("outcome") not in ("succeeded", "partial")
+    inputs = request.get("inputs", {})
+    references = {Path(request["project_path"]) / value for value in (
+        inputs.get("ref_audio_path"), inputs.get("source_ref_audio_path"),
+        *request.get("parameters", {}).get("aux_ref_audio_paths", []),
+        *inputs.get("source_aux_ref_audio_paths", [])) if value}
     compact = compact_audio.enabled(request["project_path"])
     roots = (generated_root(request) / request["task_id"], speaker_path(request["project_path"], request["speaker_id"], "tasks") / request["task_id"])
     for row in validated:
@@ -667,6 +673,8 @@ def validate_inference_items(request, result, allow_pending=True, project_root=N
         try:
             from .project_relocation import resolve_project_path
             path = contained_path(request["project_path"], resolve_project_path(request["project_path"], row["audio_path"]))
+            if path in references:
+                raise ValueError("参考音频不能作为本次推理输出")
             flat = compact and path == (generated_root(request) / compact_audio.generated_filename(request, item["index"])).resolve()
             migrated = compact and compact_audio.migrated_generated_path(request["project_path"], request, path, row.get("sha256"))
             if not flat and not migrated and not any(contained_path(request["project_path"], root) in path.parents for root in roots):
@@ -701,7 +709,8 @@ def validate_inference_items(request, result, allow_pending=True, project_root=N
         except (OSError, ValueError, KeyError, TypeError, wave.Error) as exc:
             row.update(status="failed", error="已生成条目验证失败：%s" % exc, error_type=type(exc).__name__, validation_error=True)
     checked = inference_checkpoint(request, validated, result.get("outcome", "pending"), result.get("pause_reason", ""), copy.deepcopy(result))
-    if result.get("verified_synthesis") is True and all(row["status"] == "succeeded" for row in validated):
+    if (result.get("outcome") == "succeeded" and result.get("verified_synthesis") is True
+            and all(row["status"] == "succeeded" for row in validated)):
         checked.update(verified_synthesis=True, inference_verified=result.get("inference_verified", True))
     return checked
 

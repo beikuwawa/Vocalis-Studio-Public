@@ -383,11 +383,17 @@ Item {
         closePolicy: Popup.CloseOnEscape
         title: I18n.language !== "" ? I18n.text("land.export.confirm_title") : ""
         description: page.controller.exportConfirmText
-        onClosed: page.controller.cancelExport()
+        onClosed: if (page.controller.exportConfirmVisible) page.controller.cancelExport()
         actions: [
             FxButton {
+                objectName: "landExportCancel"
                 label: I18n.language !== "" ? I18n.text("land.lyrics.cancel") : ""
                 onActivated: page.controller.cancelExport()
+            },
+            FxButton {
+                objectName: "landExportSkip"
+                label: I18n.language !== "" ? I18n.text("land.export.skip_action") : ""
+                onActivated: page.controller.skipExistingExports()
             },
             PrimaryButton {
                 objectName: "landExportConfirm"

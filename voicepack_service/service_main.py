@@ -1012,6 +1012,19 @@ def _dispatch_train(conn, state, envelope):
     def retention_finished(result, error):
         conn.send(build_rep_err(envelope, error.code, error.params) if error else build_rep_ok(envelope, result))
 
+    def retry_task():
+        training = ops()
+        result = training.task_retry(str(payload.get("task_id", "")), bool(payload.get("confirm_fp16")))
+        # A retry after a restart may be the first production action. Reconnect
+        # the frozen slot's existing handler before the queued worker starts.
+        request = training.task_manager.get(result["task_id"]).request
+        if request.kind == "inference":
+            if request.parameters.get("air_context"):
+                _air_audio_ops(state, conn)._adoption_instance()
+            elif request.parameters.get("land_context"):
+                _land_ops(state, conn)._adoption_instance()
+        return result
+
     handlers = {
         "train.session.set_project": lambda: ops().set_project(
             payload.get("path", ""), payload.get("speaker_id") or None),
@@ -1033,8 +1046,7 @@ def _dispatch_train(conn, state, envelope):
             str(payload.get("kind", "")), payload.get("version") or None,
             payload.get("dataset_id") or None, bool(payload.get("confirm_fp16"))),
         "task.cancel": lambda: ops().task_cancel(str(payload.get("task_id", ""))),
-        "task.retry": lambda: ops().task_retry(str(payload.get("task_id", "")),
-                                               bool(payload.get("confirm_fp16"))),
+        "task.retry": retry_task,
         "task.resume": lambda: ops().task_resume(
             str(payload.get("task_id", "")),
             int(payload["epochs"]) if payload.get("epochs") is not None else None),

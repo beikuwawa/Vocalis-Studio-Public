@@ -116,11 +116,16 @@ def read_selected_tracks(project, keys):
     path = _index_path(project)
     with _lock(path):
         raw = _raw_track_selection(project, path, keys)
-        if project_layout(project) == 2:
-            # track_record_view already returns a deep, relocated copy per selected row.
-            rows = _index_view(project, raw, keys, ())["records"]
-        else:
-            rows = {k: copy.deepcopy(raw["records"][k]) for k in keys if k in raw["records"]}
+        records = {k: raw["records"][k] for k in keys if k in raw["records"]}
+    return selected_track_view(project, records)
+
+
+def selected_track_view(project, records):
+    """Resolve the selected rows of one snapshot, after any conflict filtering."""
+    if project_layout(project) == 2:
+        rows = _index_view(project, {"records": records, "bases": {}})["records"]
+    else:
+        rows = copy.deepcopy(records)
     settings = None
     for track in rows.values():
         if (track.get("kind") == "audio_track" and not track.get("gain_db") and not track.get("delivery_path")
@@ -1510,20 +1515,24 @@ def _publication_input(path, loader, snapshots):
     return value
 
 
+def _delivery_slots(project, item, slot_ids):
+    if item.get("scope") == "land":
+        from .land_voicepack import _project, _read
+        root, identity = _project(project, item["project_id"])
+        slots = _read(root, identity, project_audio_paths=False, active_slots=False,
+                      audio_slots=slot_ids, slot_keys=slot_ids, source_keys=(), latest_undo=0)
+        rows = slots["items"]
+    else:
+        from .air_voicepack import load_air_store
+        language = item.get("language") or "zh"
+        slots = load_air_store(project, language=language, slot_ids=slot_ids)
+        rows = slots["languages"].get(language, {}).get("items", {})
+    return slots, rows
+
+
 def _check_current_slot(project, item, track, snapshots=None):
     if audio_state.enabled(project):
-        slot_ids = (item["item_id"],)
-        if item.get("scope") == "land":
-            from .land_voicepack import _project, _read
-            root, identity = _project(project, item["project_id"])
-            slots = _read(root, identity, project_audio_paths=False, active_slots=False,
-                          audio_slots=slot_ids, slot_keys=slot_ids, source_keys=(), latest_undo=0)
-            rows = slots["items"]
-        else:
-            from .air_voicepack import load_air_store
-            language = item.get("language") or "zh"
-            slots = load_air_store(project, language=language, slot_ids=slot_ids)
-            rows = slots["languages"].get(language, {}).get("items", {})
+        slots, rows = _delivery_slots(project, item, (item["item_id"],))
     elif item.get("scope") == "land":
         from .land_voicepack import STORE_NAME
         slots = _publication_input(project_record(project, STORE_NAME), read_json, snapshots)
@@ -1532,10 +1541,27 @@ def _check_current_slot(project, item, track, snapshots=None):
         from .air_voicepack import STORE_NAME
         slots = _publication_input(project_record(project, STORE_NAME), read_json, snapshots)
         rows = slots["languages"].get(item.get("language") or "zh", {}).get("items", {})
+    _check_slot_revision(slots, rows, item, track)
+
+
+def _check_slot_revision(slots, rows, item, track):
     current = (rows.get(item["item_id"]) or {}).get("current_audio") or {}
     if (slots.get("project_id") != track.get("project_id") or not current
             or any(current.get(k) != item.get(k) for k in ("audio_id", "sha256", "speaker_id", "task_id"))):
         raise ValueError("槽位的当前音频已改变，旧结果未发布")
+
+
+def _check_delivery_revision(latest, item, track):
+    if (not track_record_is_current(latest, item)
+            or any(latest.get(key) != track.get(key) for key in
+                   ("track_id", "base_id", "audio_path", "base_audio_path", "edit_revision",
+                    "export_sha256", "clip_specification"))
+            or latest.get("gain_db", 0) != track.get("gain_db", 0)):
+        raise ValueError("在轨音频、裁剪或音量已改变，旧导出未发布")
+    if (latest.get("delivery_path") and
+            (latest["delivery_path"] != track.get("delivery_path")
+             or latest.get("delivery_specification") != track.get("delivery_specification"))):
+        raise ValueError("在轨 WAV 已更新，未发布上一版音频")
 
 
 @contextmanager
@@ -1552,20 +1578,27 @@ def track_publication_guard(project, item, track, cancelled=None, *, direct_trac
                 index = _raw_index(project, keys={"records": (key,)})
             else:
                 index = _publication_input(_index_path(project), read_audio_track_index, snapshots)
-            latest = _index_view(project, index, (key,), ())["records"].get(key)
-            if (not track_record_is_current(latest, item)
-                    or any(latest.get(key) != track.get(key) for key in
-                           ("track_id", "base_id", "audio_path", "base_audio_path", "edit_revision",
-                            "export_sha256", "clip_specification"))
-                    or latest.get("gain_db", 0) != track.get("gain_db", 0)):
-                raise ValueError("在轨音频、裁剪或音量已改变，旧导出未发布")
-            if (latest.get("delivery_path") and
-                    (latest["delivery_path"] != track.get("delivery_path")
-                     or latest.get("delivery_specification") != track.get("delivery_specification"))):
-                raise ValueError("在轨 WAV 已更新，未发布上一版音频")
+            _check_delivery_revision(_index_view(project, index, (key,), ())["records"].get(key), item, track)
         else:
             validate_track_record(project, track, item, cancelled=cancelled, check_gain=True)
         yield
+
+
+@contextmanager
+def delivery_batch_guard(project, items):
+    """One locked revision view for a bounded group of ready air or land tracks."""
+    first = items[0]
+    slot_ids = tuple(item["item_id"] for item in items)
+    with _source_guard(project, first), _publication_lock(_index_path(project)), _lock(_index_path(project)):
+        slots, rows = _delivery_slots(project, first, slot_ids)
+        keys = tuple(item_export_key(item) for item in items)
+        index = _raw_index(project, keys={"records": keys})
+        tracks = _index_view(project, index, keys, ())["records"]
+
+        def check(item, track):
+            _check_slot_revision(slots, rows, item, track)
+            _check_delivery_revision(tracks.get(item_export_key(item)), item, track)
+        yield check
 
 
 @project_writer('project')

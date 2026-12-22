@@ -154,6 +154,35 @@ class LandFileContextTests(unittest.TestCase):
         ops.bind_events(lambda op, payload: events.append((op, payload)))
         return project, adopted, key, task_id, request, inventory, ops, events
 
+    def test_audio_commit_does_not_publish_unprojected_lyrics(self):
+        project, _, train, *_ = self.gsv_project()
+        ops = RecordingLandOps(train, project_ops=self.projects)
+        events = []
+        ops.bind_events(lambda op, payload: events.append((op, payload)))
+        page = ops.store_ensure({})
+        key = page["items"][0]["item_id"]
+        saved = ops.text_set({"item_id": key, "text": "Sector three", "expected_revision": page["revision"]})
+        self.assertEqual(saved["item"]["text"], "Sector three")
+        result = ops.audio_import({"item_id": key, "path": str(self.source),
+                                   "expected_revision": saved["revision"]})
+        raw = land.load_land_store_raw(project, slot_keys=(key,))["items"][key]
+        self.assertEqual(raw["text"], "")
+        audio = land.land_audio_item(raw)
+        # Simulate a ready callback for this slot via the targeted update path.
+        audio["source_kind"] = "generated"
+        ops._preparation_changed(project, key, {"item": audio, "state": "ready", "track_id": "test"})
+        ready = next(event for op, event in events if op == "land.audio.changed")
+        self.assertTrue(ready["item"]["confirmed"])
+        for patch in (result["item"], ready["item"]):
+            self.assertEqual(patch["audio_id"], audio["audio_id"])
+            self.assertEqual(patch["family_id"], raw["family_id"])
+            self.assertTrue(patch["has_audio"])
+            self.assertFalse({"text", "text_revision", "ready", "status", "note",
+                              "source_speaker_id", "source_speaker_name"}.intersection(patch))
+        current = ops.store_get({})["items"][0]
+        self.assertEqual(current["text"], "Sector three")
+        self.assertEqual(current["text_revision"], saved["item"]["text_revision"])
+
     def test_tools_initialization_and_import_use_descriptor_owner_without_training(self):
         store, key, result = self.imported()
         self.assertEqual(len(store["order"]), 1103)

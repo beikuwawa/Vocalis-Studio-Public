@@ -58,6 +58,7 @@ class DeskWaveModel : public QObject {
   Q_INVOKABLE void undo();
   Q_INVOKABLE void redo();
   Q_INVOKABLE void togglePlayback(bool loop);
+  Q_INVOKABLE void playAt(qint64 frame, bool loop);
   Q_INVOKABLE void stop();
   PeaksData peaks(int columns, bool overview) const;
  signals:
@@ -68,6 +69,7 @@ class DeskWaveModel : public QObject {
   void playingChanged();
   void playheadChanged();
  private:
+  void startPlayback(qint64 begin, bool loop);
   void accept(std::shared_ptr<DeskPcm> pcm, const QVariantMap& state);
   bool rebuildEdits();
   void historyChanged();
@@ -84,7 +86,7 @@ class DeskWaveModel : public QObject {
   qint64 selFirst_ = 0, selEnd_ = 0, viewFirst_ = 0, viewEnd_ = 0;
   bool playing_ = false;
   qint64 playhead_ = 0;
-  quint64 playRequest_ = 0;
+  std::atomic<quint64> playRequest_{0};
   std::unique_ptr<QThread> audioThread_;
   TrackGainOutput* output_ = nullptr;
 };

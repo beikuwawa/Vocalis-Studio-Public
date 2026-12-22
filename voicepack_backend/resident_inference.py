@@ -10,6 +10,7 @@ import os
 import shutil
 import sys
 import time
+from collections import OrderedDict
 from contextlib import contextmanager
 from functools import lru_cache, partial, wraps
 from pathlib import Path
@@ -27,12 +28,55 @@ class SessionRebuildRequired(RuntimeError):
     pass
 
 
-class _ExternalSoVITSConfig:
-    """Inert stand-in for the HParams data container in upstream exports."""
+# Torch 2.5 takes classes, not (class, path) tuples. Never import the exporter's class.
+_ExternalSoVITSConfig = type("HParams", (), {"__module__": "utils"})
+
+
+def _legacy_hparams(data):
+    """Map only protocol-2 HParams() constructors to inert OrderedDict state."""
+    if b"cutils\nHParams\n" not in data:
+        return data
+    import pickletools
+
+    result = bytearray()
+    start = 0
+    class_memo = None
+    ops = iter(pickletools.genops(data))
+    for op, arg, pos in ops:
+        if op.name == "GLOBAL" and arg == "utils HParams":
+            result.extend(data[start:pos])
+            result.extend(b"ccollections\nOrderedDict\n")
+            memo, class_memo, start = next(ops)
+            if memo.name not in ("BINPUT", "LONG_BINPUT"):
+                raise ValueError("不支持的 HParams 类声明")
+        elif op.name not in ("BINGET", "LONG_BINGET") or arg != class_memo:
+            continue
+        args, _, _ = next(ops)
+        ctor, _, pos = next(ops)
+        if args.name != "EMPTY_TUPLE" or ctor.name != "NEWOBJ":
+            raise ValueError("不支持的 HParams 构造参数")
+        result.extend(data[start:pos])
+        result.extend(b"R")  # REDUCE with empty arguments, BUILD holds config fields.
+        start = pos + 1
+    result.extend(data[start:])
+    return bytes(result)
+
+
+def _legacy_sovits_load(serialization, source):
+    # Torch 2.0 lacks safe_globals. Keep its weights-only VM and ZIP tensor
+    # reader, adapting only the in-memory data.pkl stream before decoding.
+    class ConfigReader(serialization._weights_only_unpickler.Unpickler):
+        def __init__(self, stream, **kwargs):
+            super().__init__(io.BytesIO(_legacy_hparams(stream.read())), **kwargs)
+
+    with serialization._open_file_like(source, "rb") as stream, serialization._open_zipfile_reader(stream) as archive:
+        return serialization._load(archive, map_location="cpu",
+                                   pickle_module=SimpleNamespace(Unpickler=ConfigReader),
+                                   encoding="utf-8")
 
 
 def _plain_external_config(value):
-    if isinstance(value, _ExternalSoVITSConfig):
+    if isinstance(value, _ExternalSoVITSConfig) or (isinstance(value, OrderedDict) and not value and vars(value)):
         value = vars(value)
     if isinstance(value, dict):
         return {key: _plain_external_config(item) for key, item in value.items()}
@@ -739,8 +783,12 @@ class InferenceEngine:
             try:
                 if role != "GPT":
                     # Decode an upstream data class without running the class's code.
-                    with self.torch.serialization.safe_globals([(_ExternalSoVITSConfig, "utils.HParams")]):
-                        payload = torch_load(source, *args, **options)
+                    safe_globals = getattr(self.torch.serialization, "safe_globals", None)
+                    if safe_globals is None:
+                        payload = _legacy_sovits_load(self.torch.serialization, source)
+                    else:
+                        with safe_globals([_ExternalSoVITSConfig]):
+                            payload = torch_load(source, *args, **options)
                     if isinstance(payload, dict) and "config" in payload:
                         payload["config"] = _plain_external_config(payload["config"])
                 else:

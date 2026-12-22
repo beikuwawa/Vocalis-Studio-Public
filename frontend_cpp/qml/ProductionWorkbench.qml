@@ -588,9 +588,22 @@ Item {
                 objectName: "landExportButton"
                 tier: "header"
                 label: I18n.language !== "" ? I18n.text("land.export.button") : ""
-                enabled: page.controller.hasSession && !page.controller.exportBusy
+                enabled: page.controller.hasSession && !page.controller.exportBusy && !page.controller.exporting
                 onActivated: page.controller.generateExport()
             }
+        }
+        Text {
+            objectName: "productionExportStatus"
+            Layout.fillWidth: true
+            visible: text !== ""
+            text: page.controller.exportStatus
+            textFormat: Text.PlainText
+            color: Shell.theme.textSecondary
+            font.pixelSize: Shell.theme.fontCaption
+            elide: Text.ElideRight
+            ToolTip.visible: truncated && exportHover.hovered
+            ToolTip.text: text
+            HoverHandler { id: exportHover }
         }
         // 当前台词表/路径在左栏卡头，批次控件在右栏卡头
 

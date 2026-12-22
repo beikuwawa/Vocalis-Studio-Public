@@ -120,9 +120,9 @@ def land_export_directory(project_path, settings, group_id):
     return _land_export_routes(root, store, group_id, _compact_export(project), project in root.parents)[0]
 
 
-def land_export_directories(project_path, settings, rows):
+def land_export_directories(project_path, settings, rows, *, store=None):
     """Formal writes use the canonical directory, regardless of legacy files."""
-    return {key: routes[0] for key, routes in _land_routes_for_rows(project_path, settings, rows).items()}
+    return {key: routes[0] for key, routes in _land_routes_for_rows(project_path, settings, rows, store=store).items()}
 
 
 def land_export_path_candidates(project_path, settings, rows, *, store=None):

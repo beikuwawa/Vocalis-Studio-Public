@@ -143,6 +143,13 @@ Window {
         const path = api.localPath(url)
         if (path) call("add_file", {path:path}, function(data) { receive(data.material) })
     }
+    function dragMaterial(row) {
+        // Flushing an edit can replace the ListView delegate during this gesture.
+        const m = row.id === activeMaterial.id ? activeMaterial : row
+        flush()
+        api.beginDrag(shelf, "material", {material_id:m.id, file_version:m.file_version,
+                                          operations:m.operations || []})
+    }
     function commitMaterial(material, target, overwrite) {
         flush()
         const data = {material_id:material.material_id, target:target, confirm_overwrite:overwrite,
@@ -533,12 +540,7 @@ Window {
                         TapHandler { onTapped: desk.selectMaterial(card.modelData) }
                         DragHandler {
                             target: null
-                            onActiveChanged: if (active) {
-                                desk.flush()
-                                const m = card.modelData.id === desk.activeMaterial.id ? desk.activeMaterial : card.modelData
-                                desk.api.beginDrag(card,"material",{material_id:m.id,file_version:m.file_version,
-                                                                    operations:m.operations || []})
-                            }
+                            onActiveChanged: if (active) desk.dragMaterial(card.modelData)
                         }
                     }
                 }

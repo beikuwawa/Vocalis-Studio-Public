@@ -175,9 +175,21 @@ class ProductionBatchOps(QObject):
             batch.status, batch.detail = "failed", detail
             self._cleanup(batch)
             return
+        # Each candidate is a separate single-slot task. A checkpoint is not
+        # an accepted result, even if the worker had already written a WAV.
+        completed = []
+        for record in records:
+            if record.status == TaskStatus.SUCCEEDED:
+                completed.append(record)
+            else:
+                batch.failures[batch.tasks[record.task_id]] = record.error or record.message
+        if not completed:
+            batch.status, batch.detail = "failed", next(iter(batch.failures.values()))
+            self._cleanup(batch)
+            return
         batch.status = "scoring"
         self._publish(batch)
-        self._work(batch, "score", lambda: _prepare(batch, records))
+        self._work(batch, "score", lambda: _prepare(batch, completed))
 
     def _work(self, batch, operation, run):
         batch.working = True
@@ -309,7 +321,7 @@ def _prepare(batch, records):
             number = batch.tasks[task_id]
             try:
                 request = record.request.to_dict(task_id)
-                checked = validate_inference_items(request, record.result_data)
+                checked = validate_inference_items(request, record.result_data, allow_pending=False)
                 output = checked["items"][0]
                 if not output["validated"]:
                     raise ValueError(output.get("error") or record.error or record.message)

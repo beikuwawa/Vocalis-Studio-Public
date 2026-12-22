@@ -310,10 +310,10 @@ void LandRowModel::patchAudioStates(const QVariantMap& states) {
 
 void LandRowModel::patchAudioId(const QString& item_id, const QString& audio_id) {
   const int row = rowForId(item_id);
-  if (row < 0 || audio_id.isEmpty() || items_[row].audio_id == audio_id) return;
+  if (row < 0 || items_[row].audio_id == audio_id) return;
   items_[row].audio_id = audio_id;
-  items_[row].has_audio = true;
-  emit dataChanged(index(row, 0), index(row, 0), {HasAudioRole});
+  items_[row].has_audio = !audio_id.isEmpty();  // Undo can restore an empty slot.
+  emit dataChanged(index(row, 0), index(row, 0), {HasAudioRole, StatusLabelRole});
 }
 
 void LandRowModel::patchText(const QString& item_id, const QString& text,
@@ -631,7 +631,6 @@ LandController::LandController(ServiceClient* client, I18nCatalog* i18n, QObject
                 export_busy_ = false;
                 export_progress_ = 100;
                 const int files = payload.value(QStringLiteral("files")).toInt();
-                const int failures = payload.value(QStringLiteral("failures")).toInt();
                 if (files > 0 && category_ == QLatin1String("air")) {
                   const QVariantList ids = export_selection_.value(QStringLiteral("item_ids")).toList();
                   if (!selected_id_.isEmpty() && (ids.isEmpty() || ids.contains(selected_id_))) {
@@ -639,22 +638,7 @@ LandController::LandController(ServiceClient* client, I18nCatalog* i18n, QObject
                     scheduleCompletionSync();
                   }
                 }
-                const QString detail = payload.value(QStringLiteral("detail")).toString();
-                if (!i18n_) {
-                  export_status_.clear();
-                } else if (failures > 0 || !detail.isEmpty()) {
-                  export_status_ = i18n_->text(
-                      QStringLiteral("land.export.partial"),
-                      {{QStringLiteral("files"), files},
-                       {QStringLiteral("failures"), failures},
-                       {QStringLiteral("detail"), detail}});
-                } else {
-                  export_status_ = i18n_->text(
-                      QStringLiteral("land.export.done"),
-                      {{QStringLiteral("files"), files},
-                       {QStringLiteral("path"),
-                        payload.value(QStringLiteral("destination")).toString()}});
-                }
+                export_status_ = exportSummary(payload);
                 emit exportChanged();
               }
             });
@@ -3450,9 +3434,6 @@ void LandController::importAudio(const QString& path, bool addKillEffect) {
             // 导入/静音都会写一条撤销记录；不必等下一次 read 才允许撤销。
             undo_available_ = true;
             const QVariantMap item = payload.value(QStringLiteral("item")).toMap();
-            rows_.patchText(text_of(item, "item_id"), text_of(item, "text"),
-                            text_of(item, "status"),
-                            item.value(QStringLiteral("ready")).toBool());
             emit audioChanged();
             emit stateChanged();
             if (category_ == QLatin1String("air")) {
@@ -3483,9 +3464,7 @@ void LandController::acceptCommittedLandTracks(const QVariantList& updates) {
     const auto item = value.toMap();
     const auto id = text_of(item, "item_id");
     if (id.isEmpty()) continue;
-    const auto audioId = text_of(item, "audio_id");
-    rows_.patchAudioId(id, audioId);
-    rows_.patchText(id, text_of(item, "text"), text_of(item, "status"), item.value("ready").toBool());
+    rows_.patchAudioId(id, text_of(item, "audio_id"));
     setAirRowWave(id, {});
     const auto familyId = text_of(item, "family_id");
     for (auto& familyValue : alloc_families_) {
@@ -3538,9 +3517,6 @@ void LandController::insertSilence() {
             revision_ = payload.value(QStringLiteral("revision"));
             undo_available_ = true;
             const QVariantMap item = payload.value(QStringLiteral("item")).toMap();
-            rows_.patchText(text_of(item, "item_id"), text_of(item, "text"),
-                            text_of(item, "status"),
-                            item.value(QStringLiteral("ready")).toBool());
             emit audioChanged();
             if (payload.value("committed").toBool()) acceptCommittedLandTracks({item});
             else if (category_ == QLatin1String("land")) loadPage(false);
@@ -3614,10 +3590,6 @@ void LandController::copyAudio(const QString& source_item_id) {
             clearError();
             revision_ = payload.value(QStringLiteral("revision"));
             undo_available_ = true;
-            const QVariantMap item = payload.value(QStringLiteral("item")).toMap();
-            rows_.patchText(text_of(item, "item_id"), text_of(item, "text"),
-                            text_of(item, "status"),
-                            item.value(QStringLiteral("ready")).toBool());
             emit audioChanged();
             emit stateChanged();
             if (category_ == QLatin1String("land")) loadPage(false);
@@ -4609,12 +4581,19 @@ void LandController::cancelGenerate() {
 void LandController::retryGeneration(const QString& item_id) {
   if (item_id != generation_item_ || generation_running_ || selectionLocked() || !inference_
       || inference_->productionSpeakerId() != generation_speaker_) return;
-  if (category_ == QLatin1String("air")) {
+  // A submitted inference owns a frozen request. Failures before submission
+  // or during track adoption still use the existing slot confirmation path.
+  if (!generation_task_.isEmpty() && text_of(generation_detail_, "task_id") == generation_task_
+      && generationPhase() == QLatin1String("failed")) {
+    if (generation_language_ != language_ || !generate_confirm_slot_.isEmpty()) return;
+    generation_context_ = inference_->productionContextGeneration();
+    submitGenerate(true, item_id, generation_task_);
+  } else if (category_ == QLatin1String("air")) {
     generateRow(rows_.rowForId(item_id));
   } else withGenerationReference(item_id, [this, item_id] { submitGenerate(true, item_id); });
 }
 
-void LandController::submitGenerate(bool confirm_replace, const QString& item_id) {
+void LandController::submitGenerate(bool confirm_replace, const QString& item_id, const QString& retry_task) {
   if (!generationContextCurrent() || !inference_->productionGenerationAllowed()) {
     generate_confirm_slot_.clear();
     emit audioChanged();
@@ -4624,7 +4603,7 @@ void LandController::submitGenerate(bool confirm_replace, const QString& item_id
       : item_id.isEmpty() ? selected_id_ : item_id;
   const int target_row = rows_.rowForId(target);
   if (target.isEmpty() || target_row < 0 || generating_) return;
-  if (inference_->productionGenerationState() == QLatin1String("preparing")) {
+  if (retry_task.isEmpty() && inference_->productionGenerationState() == QLatin1String("preparing")) {
     withGenerationReference(target, [this, confirm_replace, target] { submitGenerate(confirm_replace, target); });
     return;
   }
@@ -4632,11 +4611,16 @@ void LandController::submitGenerate(bool confirm_replace, const QString& item_id
   const QString filename = rows_.itemCopy(target_row).filename;
   generate_confirm_visible_ = false;
   waiting_reference_item_ = target;
-  QVariantMap frozen = category_ == QLatin1String("air") ? generate_confirm_slot_
-      : QVariantMap{{"item_id", target}, {"expected_revision", revision_}};
-  generate_confirm_slot_.clear();
-  frozen.insert("confirm_replace", confirm_replace);
-  frozen.insert(QStringLiteral("synthesis"), inference_->productionPayload(true));
+  QVariantMap frozen;
+  if (!retry_task.isEmpty()) {
+    frozen.insert(QStringLiteral("task_id"), retry_task);
+  } else {
+    frozen = category_ == QLatin1String("air") ? generate_confirm_slot_
+        : QVariantMap{{"item_id", target}, {"expected_revision", revision_}};
+    generate_confirm_slot_.clear();
+    frozen.insert("confirm_replace", confirm_replace);
+    frozen.insert(QStringLiteral("synthesis"), inference_->productionPayload(true));
+  }
   const auto owner = project_generation_;
   const QString project = client_ ? client_->openedPath() : QString();
   const auto still_current = [this, owner, project, context = generation_context_] {
@@ -4665,8 +4649,9 @@ void LandController::submitGenerate(bool confirm_replace, const QString& item_id
     updateGeneration({{QStringLiteral("status"), QStringLiteral("running")},
                       {QStringLiteral("stage"), QStringLiteral("preparing")}});
     emit audioChanged(); emit stateChanged();
-    request(QStringLiteral("land.audio.generate"), frozen,
-          [this, frozen, item_id = frozen.value(QStringLiteral("item_id")).toString()](bool ok, const QVariantMap& payload, const QString& code,
+    request(frozen.contains(QStringLiteral("task_id")) ? QStringLiteral("task.retry")
+                                                      : QStringLiteral("land.audio.generate"), frozen,
+          [this, frozen, item_id = target](bool ok, const QVariantMap& payload, const QString& code,
                  const QVariantMap& params) {
             if (!ok) {
               generating_ = false;
@@ -4704,7 +4689,8 @@ void LandController::submitGenerate(bool confirm_replace, const QString& item_id
             emit stateChanged();
           });
   };
-  inference_->saveSynthesisForNavigation(std::move(submit), still_current);
+  if (retry_task.isEmpty()) inference_->saveSynthesisForNavigation(std::move(submit), still_current);
+  else submit(true, {});
 }
 
 void LandController::refreshGeneration() {
@@ -4719,7 +4705,7 @@ void LandController::refreshGeneration() {
                         {QStringLiteral("stage"), QStringLiteral("registering_audio")}});
     } else updateGeneration(detail);
     if (status != QLatin1String("failed") && status != QLatin1String("cancelled")
-        && status != QLatin1String("interrupted")) return;
+        && status != QLatin1String("interrupted") && status != QLatin1String("paused")) return;
     generating_ = false;
     generate_task_id_.clear(); generate_item_id_.clear();
     setError(QStringLiteral("land_audio_generate_failed"), text_of(detail, "error").isEmpty()
@@ -4745,7 +4731,8 @@ QString LandController::generationPhase() const {
   const QString status = text_of(generation_detail_, "status");
   const QString stage = text_of(generation_detail_, "stage");
   QString phase = QStringLiteral("preparing");
-  if (stage == QLatin1String("waiting_warmup")) phase = stage;
+  if (status == QLatin1String("paused")) phase = QStringLiteral("failed");
+  else if (stage == QLatin1String("waiting_warmup")) phase = stage;
   else if (status == QLatin1String("queued")) phase = QStringLiteral("queued");
   else if (status == QLatin1String("failed") || status == QLatin1String("interrupted")
            || status == QLatin1String("error")) phase = QStringLiteral("failed");
@@ -4767,6 +4754,8 @@ QString LandController::generationPhase() const {
 
 QString LandController::generationStageLabel() const {
   const QString phase = generationPhase();
+  if (i18n_ && text_of(generation_detail_, "status") == QLatin1String("paused"))
+    return i18n_->text(QStringLiteral("training.task.status.paused"));
   return !i18n_ || phase.isEmpty() ? QString() : i18n_->text(QStringLiteral("production.generation.") + phase);
 }
 
@@ -4827,6 +4816,7 @@ void LandController::previewExport(const QVariantMap& selection) {
   }
   export_busy_ = true;
   export_confirm_visible_ = false;
+  export_status_.clear();
   emit exportChanged();
   request(QStringLiteral("land.export.preview"), export_selection_,
           [this](bool ok, const QVariantMap& payload, const QString& code,
@@ -4855,10 +4845,25 @@ void LandController::previewExport(const QVariantMap& selection) {
           });
 }
 
-void LandController::startExport(bool overwrite) {
+QString LandController::exportSummary(const QVariantMap& payload) const {
+  if (!i18n_) return {};
+  auto message = i18n_->text(QStringLiteral("land.export.done"),
+      {{QStringLiteral("added"), payload.value(QStringLiteral("added")).toInt()},
+       {QStringLiteral("overwritten"), payload.value(QStringLiteral("overwritten")).toInt()},
+       {QStringLiteral("skipped"), payload.value(QStringLiteral("skipped")).toInt()},
+       {QStringLiteral("failures"), payload.value(QStringLiteral("failures")).toInt()}});
+  if (payload.value(QStringLiteral("cancelled")).toBool())
+    message.prepend(i18n_->text(QStringLiteral("land.export.cancelled")) + QStringLiteral(" · "));
+  const auto detail = text_of(payload, "detail");
+  const auto suffix = detail.isEmpty() ? text_of(payload, "destination") : detail;
+  if (!suffix.isEmpty()) message += QStringLiteral(" · ") + suffix;
+  return message;
+}
+
+void LandController::startExport(bool overwrite, bool skipExisting) {
   saveTrackGain();
   if (!pending_gain_.isEmpty() || clip_edit_pending_) {
-    if (!deferred_export_) deferred_export_ = [this, overwrite] { startExport(overwrite); };
+    if (!deferred_export_) deferred_export_ = [this, overwrite, skipExisting] { startExport(overwrite, skipExisting); };
     return;
   }
   export_confirm_visible_ = false;
@@ -4868,12 +4873,14 @@ void LandController::startExport(bool overwrite) {
   emit exportChanged();
   QVariantMap payload = export_selection_;
   payload.insert(QStringLiteral("overwrite"), overwrite);
+  if (skipExisting) payload.insert(QStringLiteral("skip_existing"), true);
   request(QStringLiteral("land.export.start"), payload,
           [this](bool ok, const QVariantMap& payload, const QString& code,
                  const QVariantMap& params) {
             export_busy_ = false;
             if (!ok) {
               exporting_ = false;
+              export_status_.clear();
               setError(code, text_of(params, "detail"));
               emit exportChanged();
               return;
@@ -4881,7 +4888,11 @@ void LandController::startExport(bool overwrite) {
             clearError();
             if (!payload.value(QStringLiteral("started")).toBool()) {
               const int conflicts = payload.value(QStringLiteral("conflicts")).toInt();
-              if (conflicts > 0) {
+              if (payload.value(QStringLiteral("skipped")).toInt() > 0) {
+                export_progress_ = 100;
+                export_status_ = exportSummary(payload);
+              } else if (conflicts > 0) {
+                export_status_.clear();
                 // 预览之后目标才出现：回到确认条，不静默覆盖。
                 export_conflicts_ = conflicts;
                 export_confirm_visible_ = true;
@@ -4903,6 +4914,11 @@ void LandController::startExport(bool overwrite) {
 void LandController::confirmExport() {
   if (!export_confirm_visible_ || export_busy_) return;
   startExport(true);
+}
+
+void LandController::skipExistingExports() {
+  if (!export_confirm_visible_ || export_busy_) return;
+  startExport(false, true);
 }
 
 void LandController::cancelExport() {

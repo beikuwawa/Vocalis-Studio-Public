@@ -97,7 +97,8 @@ def validate_project_resources(root):
                                     raise ValueError("页面当前条目无法匹配已确认音轨；未重新处理声音")
                                 return value["base_id"]
                             check("current_air_track", language + "/" + row["trigger_id"], current)
-        if project_record(root, "audio_exports.json").is_file():
+        from . import audio_state
+        if audio_state.enabled(root) or project_record(root, "audio_exports.json").is_file():
             from .audio_export import read_export_records
             for key, row in read_export_records(root)["records"].items():
                 if row.get("status") == "succeeded":

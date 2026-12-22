@@ -594,6 +594,7 @@ class LandController : public QObject {
   Q_INVOKABLE void generateExport();
   Q_INVOKABLE void exportScope(const QString& scope);
   Q_INVOKABLE void confirmExport();
+  Q_INVOKABLE void skipExistingExports();
   Q_INVOKABLE void cancelExport();
 
   // 复制音轨：把另一槽已确认音轨的当前剪辑字节复制到当前槽（不重新响度处理）。
@@ -684,7 +685,7 @@ class LandController : public QObject {
                       qreal start_ratio = 0, qreal end_ratio = 1);
   void saveTextInternal(bool then_generate);
   void finishTextNavigation();
-  void submitGenerate(bool confirm_replace, const QString& item_id = {});
+  void submitGenerate(bool confirm_replace, const QString& item_id = {}, const QString& retry_task = {});
   void withGenerationReference(const QString& item_id, std::function<void()> action);
   bool generationContextCurrent() const;
   void generateSelectedAudio();
@@ -699,7 +700,8 @@ class LandController : public QObject {
   void previewExport(const QVariantMap& selection);
   void submitTrackGain(const QVariantMap& payload);
   void resumeTrackWrites(bool ok);
-  void startExport(bool overwrite);
+  void startExport(bool overwrite, bool skipExisting = false);
+  QString exportSummary(const QVariantMap& payload) const;
   void rebuildCopySources();
   void rebuildGroups();
   void rebuildDisplayRows();

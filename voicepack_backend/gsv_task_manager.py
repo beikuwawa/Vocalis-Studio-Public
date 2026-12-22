@@ -1385,6 +1385,11 @@ class TaskManager(QObject):
                     self._streams["task"].write(f"[{_now()}] {event.message}\n")
             except OSError as exc:
                 self._storage_failure(exc)
+        # Keep cleanup diagnostics in the log without replacing the inference
+        # failure or its stage with a later event.
+        if record.request.kind == TaskKind.INFERENCE and self._error_seen:
+            self.task_event.emit(event)
+            return
         if event.data.get("stage"):
             record.stage = str(event.data["stage"])
         for device_key in ("resolved_device", "actual_devices", "device_evidence"):
@@ -1446,7 +1451,8 @@ class TaskManager(QObject):
         if self._active_id is None:
             return
         record = self._records[self._active_id]
-        if record.status != TaskStatus.CANCELLING:
+        if record.status != TaskStatus.CANCELLING and not (
+                record.request.kind == TaskKind.INFERENCE and self._error_seen):
             record.error = self._process.errorString()
             self._error_seen = True
         if error == QProcess.ProcessError.FailedToStart:
@@ -1531,13 +1537,13 @@ class TaskManager(QObject):
               and all(record.result_data.get(key) == expected for key, expected in
                       (("task_id", record.task_id), ("project_id", record.request.project_id),
                        ("speaker_id", record.request.speaker_id), ("gsv_version", record.request.gsv_version)))):
+            record.error = record.result_data["pause_reason"]
             self._recover_inference_checkpoint(record, outcome="paused")
             record.status, record.message = TaskStatus.PAUSED, "批量生成已暂停；已完成音频保留"
-            record.error = record.result_data.get("pause_reason", record.error) or "模型或环境整体故障"
         else:
-            error = self._result_error(record)
-            if (exit_code == 0 and exit_status == QProcess.ExitStatus.NormalExit
-                    and not self._error_seen and not error):
+            clean_exit = exit_code == 0 and exit_status == QProcess.ExitStatus.NormalExit and not self._error_seen
+            error = self._result_error(record) if clean_exit or record.request.kind != TaskKind.INFERENCE else ""
+            if clean_exit and not error:
                 partial = record.request.kind in {TaskKind.ASR, TaskKind.INFERENCE} and record.result_data.get("outcome") == "partial"
                 record.status = TaskStatus.PARTIAL if partial else TaskStatus.SUCCEEDED
                 record.message = ("部分文本合成完成；失败条目可单独重试" if record.request.kind == TaskKind.INFERENCE
@@ -1731,10 +1737,10 @@ class TaskManager(QObject):
                                     return "合成条目路径不属于任务说话人。"
                             else:
                                 owned_generated_path(record.request.project_path, record.request.speaker_id, path, task_id=record.task_id)
-                            if not path.is_file() or file_hash(path) != item["sha256"]:
-                                return "合成条目文件缺失或 SHA-256 不匹配。"
                             if data.get("checkpoint_protocol") == 1:
                                 verified_audio_paths.add(path.resolve())
+                            elif not path.is_file() or file_hash(path) != item["sha256"]:
+                                return "合成条目文件缺失或 SHA-256 不匹配。"
                         elif not item.get("error"):
                             return "失败条目缺少错误诊断。"
                 except (OSError, ValueError, KeyError, TypeError) as exc:
@@ -1764,12 +1770,20 @@ class TaskManager(QObject):
         if record.request.kind != TaskKind.INFERENCE:
             return
         from voicepack_backend.inference import validate_inference_items
+        record.result_data.update(validated=False, verified_synthesis=False, inference_verified=False)
+        record.outputs = []
         try:
             checkpoint = record.task_dir / "inference_checkpoint.json"
             data = json.loads(checkpoint.read_text(encoding="utf-8")) if checkpoint.is_file() else record.result_data
             if not data.get("items"):
                 return
             checked = validate_inference_items(record.request.to_dict(record.task_id), data)
+            # A worker can exit after writing the checkpoint but before its
+            # ERROR event reaches Qt. Recover the recorded cause in that case.
+            if (checked.get("outcome") == "paused" and checked.get("pause_reason")
+                    and not record.result_data.get("pause_reason")):
+                record.error = checked["pause_reason"]
+                record.stage = checked.get("stage") or record.stage
             if outcome:
                 checked["outcome"] = outcome
             elif checked.get("outcome") in ("pending", "running"):

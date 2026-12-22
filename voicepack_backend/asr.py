@@ -567,7 +567,7 @@ def _funasr_config(directory, device):
     merge(config, expand(meta))
     checkpoint = config.pop("init_param")
     config.update(model_path=str(root), device=device, ncpu=2, model_conf=config.get("model_conf", {}),
-                  disable_pbar=True, disable_log=True, check_latest=False, fp16=False)
+                  disable_pbar=True, disable_log=True, check_latest=False, disable_update=True, fp16=False)
     return config, checkpoint
 
 
@@ -645,10 +645,11 @@ def load_engine(resolved):
     if resolved["engine"] == "qwen_asr":
         from .qwen_asr_adapter import load
         return load(resolved, device)
-    if capabilities["funasr"] != "1.0.27":
-        raise ValueError("FunASR版本与已审计的1.0.27不同，请先重新核对适配器")
-    log("ASR：导入本地FunASR及模型注册表")
+    version = capabilities["funasr"]
+    log(f"ASR：导入本地 FunASR {version} 及模型注册表")
     from funasr import AutoModel
+    if not callable(getattr(AutoModel, "generate", None)):
+        raise ValueError(f"FunASR {version} 缺少 AutoModel.generate，不能识别音频。")
     log("ASR：FunASR导入完成，准备本地模型配置")
     import torch
     if device == "cuda" and (not torch.cuda.is_available() or resolved["gpu_index"] >= torch.cuda.device_count()):
@@ -673,7 +674,10 @@ def load_engine(resolved):
     model = AutoModel(**config)
     if model.kwargs.get("device") != actual_device:
         raise ValueError("FunASR设备与冻结设置不一致：%s" % model.kwargs.get("device"))
-    for component, path in ((model.model, checkpoint), (model.vad_model, vad_checkpoint), (model.punc_model, punc_checkpoint)):
+    for attr, path in (("model", checkpoint), ("vad_model", vad_checkpoint), ("punc_model", punc_checkpoint)):
+        component = getattr(model, attr, None)
+        if component is None:
+            raise ValueError(f"FunASR {version} 未构造本地 {attr}：{path}")
         log("ASR：严格加载本地权重：%s" % path)
         _strict_funasr_load(component, path)
     log("ASR：三项本地模型权重加载完成")

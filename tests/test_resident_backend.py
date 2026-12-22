@@ -19,6 +19,25 @@ from voicepack_backend.storage import file_hash, write_json
 
 
 class ResidentCacheTests(unittest.TestCase):
+    def test_legacy_sovits_config_only_adapts_empty_hparams_constructors(self):
+        import pickle
+        import pickletools
+        from voicepack_backend.resident_inference import _ExternalSoVITSConfig, _legacy_hparams
+
+        config = _ExternalSoVITSConfig()
+        config.train = _ExternalSoVITSConfig()
+        config.train.pretrained_s2G = "s2Gv4.pth"
+        with patch.dict("sys.modules", {"utils": SimpleNamespace(HParams=_ExternalSoVITSConfig)}):
+            data = pickle.dumps({"config": config}, protocol=2)
+        ops = [(op.name, arg) for op, arg, _ in pickletools.genops(_legacy_hparams(data))]
+        self.assertEqual([a for op, a in ops if op == "GLOBAL"], ["collections OrderedDict"])
+        self.assertEqual(ops.count(("REDUCE", None)), 2)
+        self.assertIn(("BINUNICODE", "s2Gv4.pth"), ops)
+        plain = pickle.dumps({"label": "cutils\nHParams\n"}, protocol=2)
+        self.assertEqual(_legacy_hparams(plain), plain)
+        with self.assertRaisesRegex(ValueError, "构造参数"):
+            _legacy_hparams(data.replace(b")\x81", b"N\x81", 1))
+
     def setUp(self):
         self.temp = tempfile.TemporaryDirectory(prefix="resident 中文 空格 ")
         self.root = Path(self.temp.name)

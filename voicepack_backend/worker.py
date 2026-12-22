@@ -43,7 +43,7 @@ from .portable_runtime import install_dll_directories, isolate_source_imports, r
 from .relocation import model_identities_match, relocate_parameters, validate_request_relocation
 from .language_resources import language_environment, verify_language_resources
 from .devices import (selection_from_request, resolve_device, execution_environment,
-                      nvml_auto_device, probe_devices)
+                      nvml_auto_device, probe_devices, cuda_uuid, verify_cuda_uuid)
 
 
 class Cancelled(RuntimeError):
@@ -253,6 +253,11 @@ class Worker:
             self.emit("progress", "按已选CPU准备会话；常驻进程将确认实际CPU")
             return self._apply_device_inventory(resolved, selection,
                 {"interpreter": resolved["runtime_python"], "devices": []}, inherited_mask)
+        if resident and managed_inventory and any(
+                row.get("verified") and not cuda_uuid(row.get("device_id"))
+                for row in managed_inventory["devices"]):
+            # An old index-only inventory cannot identify a remapped CUDA device.
+            managed_inventory = None
         if managed_inventory is not None:
             if Path(managed_inventory["interpreter"]).resolve() != Path(resolved["runtime_python"]).resolve():
                 raise ValueError("已有设备检测结果与当前解释器不一致")
@@ -270,17 +275,19 @@ class Worker:
             identity = selection.get("device_id")
             selected_index = selection.get("cuda_index")
             routing_index = None
-            if isinstance(identity, str) and identity.startswith("GPU-"):
-                mask = identity
-            elif selection.get("mode") == "cuda" and type(selected_index) is int and selected_index >= 0:
+            physical_index = selected_index
+            mask = cuda_uuid(identity)
+            if identity and not mask:
+                raise ValueError("所选 CUDA 设备 UUID 无效，请重新检测并选择显卡")
+            if not mask and selection.get("mode") == "cuda" and type(selected_index) is int and selected_index >= 0:
                 mask = str(selected_index)
                 routing_index = selected_index
-            elif selection.get("mode", "auto") == "auto":
+            elif not mask and selection.get("mode", "auto") == "auto":
                 self.emit("progress", "在常驻进程中按可用显存选择 CUDA 设备")
-                mask, physical_count = nvml_auto_device()
+                mask, physical_count, physical_index = nvml_auto_device()
                 if physical_count == 1:
                     routing_index = 0
-            else:
+            if not mask:
                 raise ValueError("请选择有效的 CUDA UUID 或卡号；未切换显卡或 CPU")
             os.environ["USE_LIBUV"] = "0"
             os.environ["PATH"] = runtime_path(resolved["gsv_root"], os.environ.get("PATH", ""),
@@ -295,10 +302,15 @@ class Worker:
             self.check_cancel()
             devices = inventory["devices"]
             if len(devices) != 1 or not devices[0].get("verified"):
-                raise RuntimeError("所选 CUDA 设备未通过常驻运行验证；未切换显卡或 CPU：%s" % devices)
+                raise RuntimeError("所选 CUDA 设备未通过常驻运行验证；所选=%s，物理编号=%s，逻辑设备=cuda:0，"
+                                   "PyTorch=%s，CUDA=%s，实际可见=%s；未切换显卡或 CPU" %
+                                   (mask, physical_index if physical_index is not None else "未知",
+                                    inventory["torch_version"], inventory["cuda_build"], devices))
             actual_uuid = devices[0].get("uuid")
-            if mask.startswith("GPU-") and actual_uuid != mask:
-                raise RuntimeError("常驻 CUDA 运行时实际 UUID 与所选显卡不一致")
+            if mask.startswith("GPU-") or not actual_uuid:
+                verify_cuda_uuid(mask, actual_uuid, physical_index, devices[0]["index"],
+                                 inventory["torch_version"], inventory["cuda_build"])
+                devices[0]["physical_index"] = physical_index
             if selection.get("mode") == "cuda" and not identity:
                 devices[0]["index"] = selected_index
             inventory["probe_location"] = "resident"
@@ -1221,6 +1233,7 @@ class Worker:
                 saved.update(outcome=state, verified_synthesis=False, inference_verified=False)
                 if not cancelled and state == "paused":
                     saved["pause_reason"] = saved.get("pause_reason") or str(exc)
+                    saved.setdefault("stage", self.stage)
                 write_json(path, saved)
                 data.update(saved)
             except (OSError, ValueError, KeyError, TypeError) as recovery_error:

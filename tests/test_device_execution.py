@@ -9,7 +9,7 @@ from types import SimpleNamespace
 from unittest.mock import patch
 
 from voicepack_backend.configuration import build_training_config, validate_device_request, task_precision
-from voicepack_backend.devices import execution_environment
+from voicepack_backend.devices import cuda_uuid, cuda_runtime_uuid, execution_environment
 from voicepack_backend.inference import install_speaker_verification_device_guard
 from voicepack_backend.training_evidence import assert_execution_device, record_device_evidence
 from voicepack_backend.worker import Worker
@@ -17,7 +17,7 @@ from voicepack_backend.worker import Worker
 
 def inventory(gloo=True):
     return {"schema_version": 1, "cpu_verified": True, "gloo_available": gloo,
-            "devices": [{"index": 2, "device_id": "GPU-test-two", "name": "Test GPU",
+            "devices": [{"index": 2, "device_id": "GPU-12345678-1234-4321-abcd-123456789abc", "name": "Test GPU",
                          "verified": True, "total_bytes": 24 * 1024 ** 3, "free_bytes": 20 * 1024 ** 3,
                          "capability": [8, 9], "supported_precisions": ["float32", "float16"]}]}
 
@@ -79,11 +79,11 @@ class DeviceExecution(unittest.TestCase):
         worker = self.worker({"device": "cuda:2", "is_half": True})
         info, resolved, call = self.run_probe(worker)
         self.assertEqual(info["physical_index"], 2)
-        self.assertEqual(info["visible_mask"], "GPU-test-two")
+        self.assertEqual(info["visible_mask"], "GPU-12345678-1234-4321-abcd-123456789abc")
         self.assertEqual(info["logical_device"], "cuda:0")
         self.assertNotIn("CUDA_VISIBLE_DEVICES", call.kwargs["env"])
         self.assertNotIn("_CUDA_VISIBLE_DEVICES", call.kwargs["env"])
-        self.assertEqual(os.environ["CUDA_VISIBLE_DEVICES"], "GPU-test-two")
+        self.assertEqual(os.environ["CUDA_VISIBLE_DEVICES"], "GPU-12345678-1234-4321-abcd-123456789abc")
         self.assertEqual(json.loads((self.task / "resolved_device.json").read_text())["physical_index"], 2)
         worker.resolve_devices(resolved, {"gpu_names": ["Test GPU"]})
         self.assertEqual(resolved["gpu_sovits"], "0")
@@ -197,18 +197,68 @@ class DeviceExecution(unittest.TestCase):
         self.assertEqual(info["effective_precision"], "float32")
         self.assertFalse(info["amp_enabled"])
 
-    def fake_torch(self, uuid="test-two", count=1):
+    def fake_torch(self, uuid="12345678-1234-4321-abcd-123456789abc", count=1):
         class Tensor:
             def __init__(self, device): self.device = device
-        torch = SimpleNamespace(is_tensor=lambda value: isinstance(value, Tensor))
+        torch = SimpleNamespace(__version__="2.5.1", version=SimpleNamespace(cuda="12.4"), is_tensor=lambda value: isinstance(value, Tensor))
         torch.cuda = SimpleNamespace(device_count=lambda: count, is_available=lambda: bool(count),
                                      set_device=lambda number: None,
                                      get_device_properties=lambda number: SimpleNamespace(name="Test GPU", uuid=uuid))
         return torch, Tensor
 
+    def test_cuda_uuid_byte_and_text_forms_match(self):
+        expected = inventory()["devices"][0]["device_id"]
+        raw = expected[4:].replace("-", "")
+        for value in (expected.upper(), expected.lower(), raw, expected.encode() + b"\x00",
+                      bytes.fromhex(raw), bytearray.fromhex(raw)):
+            self.assertEqual(cuda_uuid(value), expected)
+        for value in (None, "0", "GPU-xyz", "GPU-", bytes(16), "MIG-" + raw):
+            self.assertIsNone(cuda_uuid(value))
+
+    def test_missing_torch_uuid_uses_masked_logical_device(self):
+        expected = inventory()["devices"][0]["device_id"]
+        with patch("voicepack_backend.devices._driver_uuid", return_value=expected) as driver:
+            with patch.dict(os.environ, CUDA_VISIBLE_DEVICES=expected):
+                self.assertEqual(cuda_runtime_uuid(SimpleNamespace(name="Test GPU"), 0), expected)
+                self.assertEqual(cuda_runtime_uuid(SimpleNamespace(uuid=expected[4:].upper()), 0), expected)
+        driver.assert_called_once_with(0, expected)
+
+    def test_resident_uuid_remapping_and_proof(self):
+        expected = inventory()["devices"][0]["device_id"]
+        for actual in (None, "GPU-87654321-1234-4321-abcd-123456789abc", expected):
+            w = self.worker(selection={"mode": "auto"})
+            row = dict(inventory()["devices"][0], index=0, device_id=actual, uuid=actual,
+                       tests={"float16": {"passed": True}})
+            report = dict(devices=[row], timings={}, torch_version="2.4.1", cuda_build="12.4")
+            with patch("voicepack_backend.worker.nvml_auto_device", return_value=(expected, 3, 2)), \
+                    patch("voicepack_backend.worker.probe_devices", return_value=report), \
+                    patch("voicepack_backend.worker.runtime_path", return_value="test-only-path"):
+                if actual == expected:
+                    result = w.prepare_device({"gsv_root": "."}, resident=True)
+                    self.assertEqual((result["physical_index"], result["logical_device"]), (2, "cuda:0"))
+                    self.assertIsNone(result["routing_cuda_index"])
+                else:
+                    with self.assertRaisesRegex(RuntimeError, "不一致" if actual else "无法核实") as caught:
+                        w.prepare_device({"gsv_root": "."}, resident=True)
+                    for field in (expected, actual or "不可用", "cuda:0", "物理编号=2", "2.4.1", "12.4"):
+                        self.assertIn(field, str(caught.exception))
+
+    def test_resident_does_not_trust_cached_ordinal_without_identity(self):
+        worker = self.worker(selection={"mode": "cuda", "cuda_index": 2})
+        cached = dict(inventory(), interpreter="qa.exe")
+        cached["devices"][0]["device_id"] = "index:2:Test GPU"
+        row = dict(cached["devices"][0], index=0, uuid=None)
+        report = dict(devices=[row], timings={}, torch_version="2.0.0+cu118", cuda_build="11.8")
+        with patch("voicepack_backend.worker.probe_devices", return_value=report) as probe, \
+                patch("voicepack_backend.worker.runtime_path", return_value="test-only-path"):
+            with self.assertRaisesRegex(RuntimeError, "无法核实.*cuda:0.*2.0.0.*11.8"):
+                worker.prepare_device({"runtime_python": "qa.exe", "gsv_root": "."},
+                                      resident=True, managed_inventory=cached)
+        probe.assert_called_once()
+
     def test_actual_uuid_must_match_even_when_model_names_are_equal(self):
         info, _, _ = self.run_probe(self.worker(selection={"mode": "cuda", "cuda_index": 2}))
-        torch, _ = self.fake_torch(uuid="other-card")
+        torch, _ = self.fake_torch(uuid="87654321-1234-4321-abcd-123456789abc")
         with self.assertRaisesRegex(RuntimeError, "UUID"):
             assert_execution_device(torch)
 
@@ -231,7 +281,7 @@ class DeviceExecution(unittest.TestCase):
         self.assertEqual(record["input_devices"], ["cuda:0"])
         records = list((self.task / "device_evidence").glob("*.jsonl"))
         self.assertEqual(len(records), 1)
-        self.assertEqual(json.loads(records[0].read_text())["resolved_device"]["actual_uuid"], "GPU-test-two")
+        self.assertEqual(json.loads(records[0].read_text())["resolved_device"]["actual_uuid"], "GPU-12345678-1234-4321-abcd-123456789abc")
 
 
 if __name__ == "__main__":

@@ -135,11 +135,17 @@ Item {
                 spacing: 2
                 Text {
                     Layout.fillWidth: true
+                    objectName: "toolsExportStatus"
                     text: page.controller.exportStatus !== "" ? page.controller.exportStatus : page.controller.countsLabel
                     textFormat: Text.PlainText
                     color: Shell.theme.textSecondary
                     font.pixelSize: 11
+                    maximumLineCount: 2
                     wrapMode: Text.Wrap
+                    elide: Text.ElideRight
+                    ToolTip.visible: truncated && exportHover.hovered
+                    ToolTip.text: text
+                    HoverHandler { id: exportHover }
                 }
             }
             FxButton {

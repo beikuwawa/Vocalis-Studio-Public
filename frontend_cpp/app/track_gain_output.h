@@ -22,7 +22,7 @@ class TrackGainOutput final : public QIODevice {
   void playClip(quint64 request, const QString& path, int startMs, int endMs, double db);
   using FrameReader = std::function<void(float*, qint64, qint64)>;
   void playDraft(quint64 request, QAudioFormat format, qint64 firstFrame, qint64 endFrame,
-                 bool repeat, FrameReader readFrames);
+                 bool repeat, qint64 loopFirst, FrameReader readFrames);
   void stopClip();
   void setGain(double db);
   bool isSequential() const override { return true; }
@@ -51,6 +51,7 @@ class TrackGainOutput final : public QIODevice {
   bool trace_gain_ = false;
   bool read_error_ = false;
   FrameReader draft_reader_;
+  qint64 loop_first_ = 0;
   qint64 submitted_frames_ = 0;
   bool repeat_ = false;
 };

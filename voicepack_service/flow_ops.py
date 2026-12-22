@@ -1328,8 +1328,15 @@ class FlowOps:
         records = self._records("inference")[:INFERENCE_HISTORY_LIMIT]
         items = []
         for record in records:
+            status = str(getattr(record.status, "value", record.status))
+            paths = record.outputs if status in ("succeeded", "partial") else ()
+            if paths and record.result_data.get("checkpoint_protocol") == 1:
+                # Only play outputs verified by this task, never arbitrary paths
+                # from an intermediate worker event or the reference card.
+                paths = [row["audio_path"] for row in record.result_data["items"]
+                         if row.get("status") == "succeeded" and row.get("validated") is True]
             outputs = []
-            for path in record.outputs or ():
+            for path in paths or ():
                 try:
                     file_path = Path(path)
                     outputs.append({
@@ -1341,7 +1348,9 @@ class FlowOps:
                     continue
             items.append({
                 "task_id": str(record.task_id),
-                "status": str(getattr(record.status, "value", record.status)),
+                "status": status,
+                "error": str(record.error or ""),
+                "stage": str(getattr(record, "stage", "") or ""),
                 "progress": float(record.progress or 0.0),
                 "updated_at": str(record.updated_at or ""),
                 "gsv_version": str(getattr(record.request, "gsv_version", "") or ""),

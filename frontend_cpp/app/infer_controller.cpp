@@ -784,8 +784,10 @@ void InferController::loadOptions() {
               emit snapshotChanged();
               return;
             }
-            error_code_.clear();
-            error_text_.clear();
+            if (error_code_ != QLatin1String("land_audio_generate_failed")) {
+              error_code_.clear();
+              error_text_.clear();
+            }
             applyOptions(payload);
           });
 }
@@ -1320,9 +1322,13 @@ void InferController::applyHistory(const QVariantMap& payload) {
         || status == QLatin1String("running") || status == QLatin1String("cancelling")) {
       active_row = true;
     }
-    item.failed = status == QLatin1String("failed") || status == QLatin1String("interrupted");
+    const bool paused = status == QLatin1String("paused");
+    item.failed = paused || status == QLatin1String("failed") || status == QLatin1String("interrupted");
+    if (item.failed && !task_id_.isEmpty() && item.task_id == task_id_ && !text_of(row, "error").isEmpty())
+      setError(QStringLiteral("land_audio_generate_failed"), text_of(row, "error"));
     item.duration = item.duration_ms > 0 ? flow_duration(item.duration_ms) : QStringLiteral("—");
-    item.status = i18n_ ? i18n_->text(AnnotateController::statusKeyFor(status)) : status;
+    item.status = i18n_ ? i18n_->text(paused ? QStringLiteral("training.task.status.paused")
+                                               : AnnotateController::statusKeyFor(status)) : status;
     items.push_back(item);
   }
   history_.setItems(items);
