@@ -62,6 +62,22 @@ Vocalis Studio 把游戏里的语音按触发场景排好。比如炮兵回复�
 
 **ver 1 测试版**暂未开放视频裁剪、音乐包制作和 aimerwt 适配。遇到问题请在 [Issues](https://github.com/beikuwawa/Vocalis-Studio-Public/issues) 写明版本、操作步骤、预期结果和错误原文。请隐去账号、本机路径和凭据，勿上传私人录音、模型或游戏文件。
 
+## 核心开发贡献 / Core Contributors
+
+Vocalis Studio 的发展离不开每一位开发者的投入。以下记录早期核心开发者在项目架构演进、界面设计及功能完善中的重要贡献。
+
+### [Diderde](https://github.com/Diderde)
+**原生前端架构与核心功能开发**
+
+推动项目由 Python Widgets 向 C++ / Qt Quick / QML 原生前端迁移，参与构建前后端通信架构、工具工作台整合、性能优化与程序稳定性改进。同时为训练工作流、媒体处理及安装恢复等功能提供了重要的开发支持。
+
+### [Henriette-0416](https://github.com/Henriette-0416)
+**界面设计与交互开发**
+
+参与 Vocalis Studio 整体界面的重新设计，完善首页、项目管理、模型训练、空陆战制作及设置等页面的视觉与交互体系，并参与多说话人复用功能的整合、界面适配与回归测试。
+
+感谢两位开发者在项目早期建设中的长期投入。他们的贡献是 Vocalis Studio 发展历程中不可或缺的一部分。
+
 ## 开发与许可
 
 - [开发指南](docs/development.md) · [Qt 原生前端构建](docs/native_frontend.md) · [音轨与导出](docs/audio_export_workflow.md) · [项目存储](docs/project_storage_compact.md) · [协作约定](AGENTS.md)
