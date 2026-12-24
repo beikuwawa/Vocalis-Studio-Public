@@ -181,6 +181,24 @@ def _assignment_constants(statements):
     return values
 
 
+def _damo_paths(tree):
+    # V5 defines its three DAMO paths as f"{ASR_MODEL_ROOT}/name".
+    # Read only this literal form; never import or evaluate a user's script.
+    values = _assignment_constants(tree.body)
+    for node in tree.body:
+        if not isinstance(node, ast.Assign) or not isinstance(node.value, ast.JoinedStr):
+            continue
+        parts = node.value.values
+        if (len(parts) == 2 and isinstance(parts[0], ast.FormattedValue)
+                and isinstance(parts[0].value, ast.Name) and parts[0].value.id == "ASR_MODEL_ROOT"
+                and parts[0].conversion == -1 and parts[0].format_spec is None
+                and isinstance(parts[1], ast.Constant)):
+            for target in node.targets:
+                if isinstance(target, ast.Name):
+                    values[target.id] = values["ASR_MODEL_ROOT"] + parts[1].value
+    return values
+
+
 def _native_funasr_paths(root):
     script = root / "tools/asr/funasr_asr.py"
     try:
@@ -190,23 +208,33 @@ def _native_funasr_paths(root):
             raise ValueError("FunASR 入口超出已支持的原生脚本范围")
         tree = ast.parse(source, filename=str(script))
         create = next(node for node in tree.body if isinstance(node, ast.FunctionDef) and node.name == "create_model")
-        tests = [node for node in create.body if isinstance(node, ast.If)]
-        chinese = next(node for node in tests if isinstance(node.test, ast.Compare)
-                       and isinstance(node.test.left, ast.Name) and node.test.left.id == "language"
-                       and len(node.test.ops) == 1 and isinstance(node.test.ops[0], ast.Eq)
-                       and isinstance(node.test.comparators[0], ast.Constant) and node.test.comparators[0].value == "zh")
-        assignments = _assignment_constants(create.body) | _assignment_constants(chinese.body)
+        if any(isinstance(node, ast.Call) and isinstance(node.func, ast.Name)
+               and node.func.id == "create_damo_model" for node in ast.walk(create)):
+            create = next(node for node in tree.body if isinstance(node, ast.FunctionDef)
+                          and node.name == "create_damo_model")
+            assignments = _damo_paths(tree)
+        else:
+            tests = [node for node in create.body if isinstance(node, ast.If)]
+            chinese = next(node for node in tests if isinstance(node.test, ast.Compare)
+                           and isinstance(node.test.left, ast.Name) and node.test.left.id == "language"
+                           and len(node.test.ops) == 1 and isinstance(node.test.ops[0], ast.Eq)
+                           and isinstance(node.test.comparators[0], ast.Constant) and node.test.comparators[0].value == "zh")
+            assignments = _assignment_constants(create.body) | _assignment_constants(chinese.body)
         call = next(node for node in ast.walk(create) if isinstance(node, ast.Call)
                     and isinstance(node.func, ast.Name) and node.func.id == "AutoModel")
-        arguments = {entry.arg: entry.value.id for entry in call.keywords if isinstance(entry.value, ast.Name)}
+        arguments = {}
+        for entry in call.keywords:
+            if isinstance(entry.value, ast.Name):
+                arguments[entry.arg] = assignments.get(entry.value.id)
+            elif isinstance(entry.value, ast.Constant):
+                arguments[entry.arg] = entry.value.value
         paths = {}
         for key, argument, revision in (("model_path", "model", "model_revision"),
                                         ("vad_path", "vad_model", "vad_model_revision"),
                                         ("punc_path", "punc_model", "punc_model_revision")):
             name = FUNASR_COMPONENTS[key][1]
             expected = "tools/asr/models/" + name
-            if (assignments[arguments[argument]] != expected
-                    or assignments[arguments[revision]] != FUNASR_REVISION):
+            if arguments[argument] != expected or arguments[revision] != FUNASR_REVISION:
                 raise ValueError(f"未支持的原生 FunASR 中文资源路径或版本：{name}")
             paths[key] = str(root / expected)
         return paths
@@ -247,8 +275,9 @@ def _file_stamp(path):
 
 def _whisper_scope(root, python):
     directory = Path(root)
+    # Shared native catalog cache: v3 could cache a missing V5 DAMO model.
     return {"root": str(directory), "python": str(python or directory / "runtime/python.exe"),
-            "environment": original_hf_environment(), "route_version": 3}
+            "environment": original_hf_environment(), "route_version": 4}
 
 
 def _automatic_whisper(scope, route=None):
