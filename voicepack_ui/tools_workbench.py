@@ -268,7 +268,7 @@ class _ToolsExportSettingsPanel(ExportSettingsPanel):
             text = (tr('导入后处理 · %g LUFS') % self.target.value()) if self.loudness.isChecked() else tr('导入后处理 · 响度关闭')
             self.processing_toggle.setText(text)
             self.processing_toggle.setToolTip(tr('最大真峰值 %g dBTP；导入时处理一次。') % self.peak.value())
-            self.toggle.setText(tr('导出设置 · WAV / PCM16'))
+            self.toggle.setText(tr('导出设置 · WAV / {encoding}', encoding=self.encoding.currentText()))
 
     def _done(self, token, result, error):
         super()._done(token, result, error)

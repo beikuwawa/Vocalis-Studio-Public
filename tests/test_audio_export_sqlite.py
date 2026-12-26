@@ -47,6 +47,76 @@ class ReceiptTests(unittest.TestCase):
                    published_fingerprint=list(file_identity(temporary.stat())))
         return row, temporary
 
+    def mixed_v119(self):
+        # Older SQLite projects can also have a JSON receipt index later updated by build 120.
+        with audio_state.transaction(self.project) as db:
+            audio_state.write_document(db, "project", {"project_id": self.identity, "exports_version": 1})
+
+    def issued(self, name, version, day):
+        row, temporary = self.staged(name)
+        original = Path(row["audio_path"])
+        temporary.write_bytes((name + version).encode())
+        os.replace(temporary, original)
+        digest = file_hash(original)
+        row.update(export_id=version, created_at=f"2026-12-{day:02d}T10:00:00+00:00",
+                   status="succeeded", export_sha256=digest, sha256=digest,
+                   published_fingerprint=list(file_identity(original.stat())))
+        return row
+
+    def test_mixed_import_only_changed_receipts_with_matching_public_file(self):
+        self.mixed_v119()
+        saved = [self.issued(name, "sql", 20) for name in ("same", "new", "missing", "external", "edited")]
+        export._register_export(self.project, saved)
+        newer = self.issued("new", "json", 22)
+        added = self.issued("added", "json", 22)
+        missing = self.issued("missing", "json", 22)
+        Path(missing["audio_path"]).unlink()
+        replaced = self.issued("external", "json", 22)
+        outsider = self.directory / "outside"
+        outsider.write_bytes(Path(replaced["audio_path"]).read_bytes())
+        os.replace(outsider, replaced["audio_path"])  # Even identical bytes are not this publication.
+        edited = self.issued("edited", "json", 22)
+        edited["export_sha256"] = edited["sha256"] = "0" * 64
+        legacy = [saved[0], newer, added, missing, replaced, edited]
+        write_json(self.json, dict(schema_version=1, revision=7, records={r["export_key"]: r for r in legacy}))
+        original = self.json.read_bytes()
+        before = {p: (p.read_bytes(), file_identity(p.stat())) for p in self.directory.glob("*.wav")}
+        with patch("voicepack_backend.audio_io.file_hash", wraps=file_hash) as hashed:
+            migration.ensure(self.project)
+        current = export.read_export_records(self.project)["records"]
+        self.assertEqual(current[newer["export_key"]]["export_id"], "json")
+        self.assertEqual(current[newer["export_key"]]["previous_export_id"], "sql")
+        self.assertEqual(current[added["export_key"]]["export_id"], "json")
+        for key in ("same", "missing", "external", "edited"):
+            self.assertEqual(current["air:zh:" + key]["export_id"], "sql")
+        self.assertEqual(self.json.read_bytes(), original)
+        self.assertEqual(before, {p: (p.read_bytes(), file_identity(p.stat())) for p in self.directory.glob("*.wav")})
+        self.assertEqual(sorted(Path(call.args[0]).stem for call in hashed.call_args_list), ["added", "edited", "new"])
+        with patch.object(migration, "_legacy_exports", side_effect=AssertionError("backup was reread")):
+            migration.ensure(self.project)
+
+    def test_mixed_newer_database_wins_and_failed_import_can_retry(self):
+        self.mixed_v119()
+        old = self.issued("older", "json", 18)
+        new = self.issued("older", "sqlite", 23)
+        export._register_export(self.project, [new])
+        added = self.issued("added", "json", 21)
+        write_json(self.json, dict(schema_version=1, revision=2, records={r["export_key"]: r for r in (old, added)}))
+        with audio_state.transaction(self.project) as db:
+            db.execute("CREATE TRIGGER deny_mixed BEFORE INSERT ON audio_row "
+                       "WHEN NEW.namespace='exports' AND NEW.collection='records' "
+                       "BEGIN SELECT RAISE(ABORT,'mixed denied'); END")
+        with self.assertRaisesRegex(audio_state.AudioStateError, "mixed denied"):
+            migration.ensure(self.project)
+        self.assertEqual(set(export.read_export_records(self.project)["records"]), {new["export_key"]})
+        with audio_state.transaction(self.project) as db:
+            db.execute("DROP TRIGGER deny_mixed")
+        migration.ensure(self.project)
+        rows = export.read_export_records(self.project)["records"]
+        self.assertEqual(rows[new["export_key"]]["export_id"], "sqlite")
+        self.assertEqual(rows[added["export_key"]]["export_id"], "json")
+
+
     def test_upgrade_once_selective_reads_and_snapshot_invalidation(self):
         self.v114()
         original = self.json.read_bytes()

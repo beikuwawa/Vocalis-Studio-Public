@@ -182,6 +182,29 @@ class WorkspaceCanvasTests(unittest.TestCase):
         self.assertEqual(updated["production"]["exported"], 0)
         self.assertEqual(updated["shared"]["audit"]["detail"], "stale")
 
+    def test_partial_workflow_update_reuses_authority_and_does_not_read_training(self):
+        from unittest.mock import patch
+        self._seed_production(self.speaker_ids[0])
+        full = canvas_overview(self.project, records=())
+        before = tree_hash(self.project)
+        with patch("voicepack_backend.workspace_canvas._lane", side_effect=AssertionError), \
+             patch("voicepack_backend.workspace_canvas._blockers_training", side_effect=AssertionError) as training:
+            view = canvas_overview(self.project, records=(), production_only=True,
+                                   on_lanes=lambda *_: self.fail("partial request sent the initial lanes"))
+        training.assert_not_called()
+        self.assertEqual(view["shared"], full["shared"])
+        self.assertEqual(view["production"], full["production"])
+        self.assertEqual(view["project"], full["project"])
+        self.assertEqual(view["blockers"], [r for r in full["blockers"]
+                                            if r["key"] in ("lyrics", "production", "audit")])
+        self.assertEqual([lane["id"] for lane in view["lanes"]], self.speaker_ids)
+        for lane, original in zip(view["lanes"], full["lanes"]):
+            self.assertEqual(lane["production"], original["production"])
+            self.assertEqual(lane["stations"], {key: original["stations"][key]
+                                                  for key in ("production", "audit", "build")})
+            self.assertNotIn("model", lane)
+        self.assertEqual(before, tree_hash(self.project))
+
     def test_land_production_and_previous_delivery_follow_selected_groups(self):
         from voicepack_backend.export_settings import ExportSettingsStore, land_export_path_candidates
         from voicepack_backend.land_voicepack import ensure_land_store

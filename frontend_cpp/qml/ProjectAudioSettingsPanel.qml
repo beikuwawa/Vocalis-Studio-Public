@@ -129,7 +129,7 @@ Item {
             SectionHead {
                 Layout.fillWidth: true
                 visible: !panel.combinedExport
-                label: panel.tr("project.audio_settings.export_summary")
+                label: panel.controller ? panel.controller.exportSummary : ""
                 expanded: panel.exportOpen
                 onActivated: panel.exportOpen = !panel.exportOpen
             }
@@ -279,13 +279,13 @@ Item {
                         ColumnLayout {
                             Layout.fillWidth: true
                             FieldLabel { text: panel.tr("project.audio_settings.format") }
-                            Text {
+                            FxComboBox {
                                 Layout.fillWidth: true
-                                Layout.preferredHeight: Shell.theme.controlHeight
-                                text: "WAV · PCM16"
-                                color: Shell.theme.text
-                                font.pixelSize: Shell.theme.fontBody
-                                verticalAlignment: Text.AlignVCenter
+                                model: panel.controller ? panel.controller.formatOptions : []
+                                currentIndex: panel.controller ? panel.controller.formatIndex : -1
+                                label: currentIndex >= 0 ? model[currentIndex] : ""
+                                accessibleName: panel.tr("project.audio_settings.format")
+                                onActivated: function(index) { panel.controller.setFormatIndex(index) }
                             }
                         }
                         ColumnLayout {

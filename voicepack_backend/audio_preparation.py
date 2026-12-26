@@ -16,7 +16,7 @@ from .audio_export import (AudioExportCancelled, _check_current_source,
     _check_manual_confirmation, _lock, _manual_item_scope, _publication_lock,
     build_manual_confirmation, export_audio_items, export_record_is_current,
     item_export_key, _item_source_guard)
-from .audio_processing import (component_identity, pcm16_info, processing_settings,
+from .audio_processing import (component_identity, pcm_info, processing_settings,
     settings_hash, ProcessingCancelled)
 from .storage import contained_path, object_hash, read_json, utc_now, write_json
 from .audio_io import file_hash
@@ -283,7 +283,9 @@ def validate_prepared_record(project_path, record, item, settings, ffmpeg_path, 
     source = contained_path(project, record["source_path"])
     _check_current_source(project, item, source, record["source_sha256"], None)
     audio = contained_path(processing_path(project, 'cache'), record["audio_path"])
-    info = pcm16_info(audio, cancelled=cancelled)
+    info = pcm_info(audio, cancelled=cancelled)
+    if info["encoding"] != settings.get("encoding", "pcm_s16le"):
+        raise ValueError("准备音频的实际编码与设置不一致")
     spec = record.get("measurement", {}).get("specification", {})
     for key in ("sample_rate", "channels", "frames", "sample_width"):
         if info.get(key) != spec.get(key):
@@ -496,7 +498,7 @@ def prepare_audio_items(items, *, project_path, speaker_id, task_id, project_id=
                 if processing_policy is not None:
                     if manual_parameters is not None:
                         from .manual_audio_processing import manual_identity
-                        current_policy = manual_identity()
+                        current_policy = manual_identity(encoding=settings.get("encoding", "pcm_s16le"))
                     else:
                         from .audio_processing import processing_identity
                         current_policy = processing_identity(automatic_prepare=True)

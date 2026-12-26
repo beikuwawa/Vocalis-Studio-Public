@@ -7,6 +7,7 @@ import tempfile
 import os
 from pathlib import Path
 
+from .pcm_wav import WIDTHS
 from .storage import exclusive_store_lease, read_json, write_json, safe_id, utc_now, object_hash
 
 _SETTINGS_BUSY = "导出设置正由另一个程序改写；本次未保存，请稍后重试。"
@@ -26,10 +27,22 @@ def export_defaults():
             "tolerance_lu": .5, "max_true_peak_dbtp": -1.0, "export_root": "exports"}
 
 
+def validate_pcm_encoding(settings):
+    encoding = settings.get("encoding", "pcm_s16le")
+    if not isinstance(encoding, str) or encoding not in WIDTHS:
+        raise ExportSettingsError("请选择 WAV 整数 PCM16、PCM24 或 PCM32。")
+    if "sample_width" in settings:
+        width = settings["sample_width"]
+        if type(width) is not int or width != WIDTHS[encoding]:
+            raise ExportSettingsError("音频编码与每采样字节数不一致。")
+
+
 def validate_export_settings(value):
     result = {**export_defaults(), **copy.deepcopy(value)}
-    if result["format"] != "wav" or result["encoding"] != "pcm_s16le":
-        raise ExportSettingsError("当前导出仅支持 WAV／PCM16。")
+    if result["format"] != "wav":
+        raise ExportSettingsError("当前导出仅支持 WAV。")
+    validate_pcm_encoding(result)
+    result.pop("sample_width", None)  # Encoding is the sole preference. Actual WAVs record both.
     if result["sample_rate"] not in (None, 16000, 22050, 32000, 44100, 48000):
         raise ExportSettingsError("导出采样率无效。")
     if type(result["channels"]) is not int or result["channels"] not in (1, 2):

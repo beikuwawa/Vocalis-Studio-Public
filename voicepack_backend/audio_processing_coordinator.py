@@ -339,12 +339,13 @@ class AudioExportCoordinator(QObject):
                     arguments.get("speaker_id", ""), arguments.get("task_id", ""))))
                 and record.get("state") == "ready"}
         if arguments.get("settings") is not None and arguments.get("operation", "export") in ("prepare", "export"):
+            encoding = arguments["settings"].get("encoding", "pcm_s16le")
             if arguments.get("manual_parameters") is not None:
                 from voicepack_backend.manual_audio_processing import manual_identity
-                identity = manual_identity()
+                identity = manual_identity(encoding=encoding)
             else:
                 from voicepack_backend.audio_processing import processing_identity
-                identity = processing_identity(automatic_prepare=arguments.get("operation") == "prepare")
+                identity = processing_identity(automatic_prepare=arguments.get("operation") == "prepare", encoding=encoding)
             arguments.setdefault("processing_policy", identity)
         identifier = uuid.uuid4().hex
         self.pending[identifier] = threading.Event()

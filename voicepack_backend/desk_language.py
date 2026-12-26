@@ -101,7 +101,7 @@ def recognize_selection(flow, settings, material, selection, cancelled, *, repor
         (private / "scratch").mkdir()
         if report:
             report("正在读取选区音频" if selection else "正在读取整段音频")
-        render_material(material, private / "selection.wav", selection=selection, cancelled=cancelled)
+        render_material(material, private / "selection.wav", selection=selection, cancelled=cancelled, encoding="pcm_s16le")
         language = params.get("language") or "auto"
         resolved = {**params, "language": language, "project_language": language, "expected_language": language,
                     "gsv_root": source["root"], "standalone_asr": not local, "local_gsv_source": local,

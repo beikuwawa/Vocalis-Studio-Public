@@ -15,7 +15,8 @@ from pathlib import Path
 
 from .audio_processing import (AudioProcessingFailure, ProcessingCancelled,
     _filter, _finite_json, _float_info, _loudnorm_values, _run, _timeline_filter,
-    _wav_structure, pcm16_info, processing_settings)
+    _float_encoding, _prepare_signal, _processing_source, pcm_info, processing_settings)
+from .pcm_wav import WIDTHS
 from .storage import write_json
 from .audio_io import file_hash
 
@@ -40,19 +41,23 @@ _MANUAL_IDENTITY = {"algorithm_id": "manual-selected-gain-limiter-v2", "policy":
     "peak_protection": {"initial_margin_db": .3, "max_margin_db": .8,
         "max_candidates": 3, "margin_increment_min_db": .1, "excess_padding_db": .05,
         "acceptance": "both_final_true_peak_scans_at_or_below_user_limit"},
-    "acceptance": {"preview": "complete_non_silent_pcm16_matching_prepared_spec_and_true_peak_safe",
+    "acceptance": {"preview": "complete_non_silent_pcm%d_matching_prepared_spec_and_true_peak_safe",
         "target_met": "primary_and_crosscheck_loudness_within_user_tolerance_and_true_peak_safe",
         "publication": "caller_requires_individual_exception_confirmation_when_target_not_met"}
 }}
 
 
-def manual_identity():
+def manual_identity(*, encoding="pcm_s16le"):
     """A caller-owned identity, frozen into manual jobs and cache fingerprints."""
-    return copy.deepcopy(_MANUAL_IDENTITY)
+    identity = copy.deepcopy(_MANUAL_IDENTITY)
+    policy = identity["policy"]
+    policy["source"].update(prepared_encoding=_float_encoding(encoding), final_encoding=encoding)
+    policy["acceptance"]["preview"] %= 8 * WIDTHS[encoding]
+    return identity
 
 
-def _manual_policy(frozen):
-    identity = manual_identity()
+def _manual_policy(frozen, encoding):
+    identity = manual_identity(encoding=encoding)
     if frozen is not None and frozen != identity:
         raise AudioProcessingFailure("手动处理算法或参数已更新，请重新提交音频处理任务")
     return identity
@@ -176,7 +181,7 @@ def process_manual_audio(source, work_directory, settings, ffmpeg, *, manual_par
     """
     try:
         settings = processing_settings(settings)
-        identity = _manual_policy(processing_policy)
+        identity = _manual_policy(processing_policy, settings["encoding"])
         parameters = _parameters(manual_parameters)
         source, ffmpeg, work = Path(source).resolve(), Path(ffmpeg).resolve(), Path(work_directory).resolve()
         if not ffmpeg.is_file():
@@ -212,18 +217,17 @@ def process_manual_audio(source, work_directory, settings, ffmpeg, *, manual_par
     try:
         if cancelled and cancelled():
             raise ProcessingCancelled("音频处理已取消")
-        source_info, _ = _wav_structure(source)
+        source_info = _processing_source(source, cancelled)
         diagnostics["source_specification"] = source_info
         source_sha = file_hash(source)
         diagnostics["source_sha256"] = source_sha
         rate = settings["sample_rate"] or source_info["sample_rate"]
         notify("手动处理：声道与采样率")
-        _run(ffmpeg, ["-v", "error", "-xerror", "-i", str(source), "-vn", "-ac", str(settings["channels"]),
-            "-ar", str(rate), "-c:a", "pcm_f32le", str(prepared)], work, "01_channels", cancelled)
+        _prepare_signal(source, source_info, prepared, settings, rate, ffmpeg, work, cancelled)
         prepared_info = _float_info(prepared, cancelled)
         if prepared_info["sample_rate"] != rate or prepared_info["channels"] != settings["channels"]:
             raise AudioProcessingFailure("冻结编辑源的采样率或声道与设置不一致")
-        if rate == source_info["sample_rate"] and prepared_info["frames"] != source_info["frames"]:
+        if "frames" in source_info and rate == source_info["sample_rate"] and prepared_info["frames"] != source_info["frames"]:
             raise AudioProcessingFailure("冻结编辑源未完整解码原始帧范围", category="silent_or_invalid")
         diagnostics.update(prepared_specification=prepared_info, prepared_sha256=file_hash(prepared))
         failure_category = "processing_error"
@@ -275,10 +279,11 @@ def process_manual_audio(source, work_directory, settings, ffmpeg, *, manual_par
             notify("所选增益%s与真峰值校验：第%d/%d次" % (
                 "、峰值限制" if limiter_enabled else "", number, max_candidates))
             _run(ffmpeg, ["-i", str(prepared), "-af", filters, "-ar", str(rate),
-                "-ac", str(settings["channels"]), "-c:a", "pcm_s16le", str(candidate_path)],
+                "-ac", str(settings["channels"]), "-c:a", settings["encoding"], str(candidate_path)],
                 work, candidate["name"], cancelled)
-            info = pcm16_info(candidate_path, cancelled=cancelled)
-            if any(info[key] != prepared_info[key] for key in ("sample_rate", "channels", "frames")):
+            info = pcm_info(candidate_path, cancelled=cancelled)
+            if info["encoding"] != settings["encoding"] or any(
+                    info[key] != prepared_info[key] for key in ("sample_rate", "channels", "frames")):
                 raise AudioProcessingFailure("手动处理的最终 WAV 规格或帧数与冻结编辑源不一致")
             scan = _scan(candidate_path, work, "04_manual_%02d" % number, settings, ffmpeg, cancelled, policy,
                          combined=combined_scans)

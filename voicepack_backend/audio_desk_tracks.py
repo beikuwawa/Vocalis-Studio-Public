@@ -52,6 +52,12 @@ def slot(project, payload, *, use_owner=False):
         speaker = (owner if use_owner else payload.get("speaker_id")) or payload.get("speaker_id") or owner
         if speaker not in {s["id"] for s in speakers}:
             raise ValueError("请为目标槽位选择当前项目的说话人")
+    lyrics = row
+    if category == "land":
+        # Freeze the same speaker-scoped line as the land source transaction.
+        lyrics_language = config.get("language") or "zh"
+        assigned = land.land_source_speaker(row, lyrics_language, (config.get("lyrics") or {}).get("default_speaker_id"))
+        lyrics = land.land_text_for(row, assigned or speaker, lyrics_language)
     track = (audio_tracks.get_track(project, item) if item else None) or {}
     if track and not audio_tracks.delivery_ready(track, settings):
         track.pop("delivery_path", None)
@@ -67,7 +73,7 @@ def slot(project, payload, *, use_owner=False):
     target = {"item_id": key, "project_id": store["project_id"], "category": category, "language": language,
               "speaker_id": speaker, "filename": row["filename"], "audio_id": item.get("audio_id", ""),
               "base_id": track.get("base_id", ""), "edit_revision": track.get("edit_revision", 0),
-              "gain_db": float(track.get("gain_db", 0)), "text_revision": row["text_revision"],
+              "gain_db": float(track.get("gain_db", 0)), "text_revision": lyrics["text_revision"],
               "formal_version": ":".join(map(str, observation["fingerprint"])) if observation else ""}
     return target, track, observation, store, row
 
@@ -123,7 +129,7 @@ class _Registration:
             replace_prior_gain_db=self.target["gain_db"])
 
 
-def commit(project, material, target, *, confirm_overwrite, check=None, cancelled=None):
+def commit(project, material, target, *, confirm_overwrite, check=None, cancelled=None, land_changed=None):
     if occupied(target) and confirm_overwrite is not True:
         raise ValueError("目标槽位已有音轨，需确认覆盖")
     category = target["category"]
@@ -178,6 +184,11 @@ def commit(project, material, target, *, confirm_overwrite, check=None, cancelle
                 except BaseException:
                     audio_tracks.finish_generated_candidate(project, item, commit=False)
                     raise
+                finally:
+                    # Publishing and discarding a staged candidate both advance the land revision.
+                    # Capture the same slot while its source guard is still held.
+                    if category == "land" and land_changed is not None:
+                        land_changed(target, item["audio_id"])
                 new_target = dict(latest, audio_id=item["audio_id"], base_id=track["base_id"],
                                   edit_revision=track["edit_revision"], gain_db=float(track.get("gain_db", 0)))
                 return new_target, track

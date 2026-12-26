@@ -46,7 +46,7 @@ class DeskMediaOps:
             self._active = None
         return {"deactivated": matched}
 
-    def run(self, op, payload, *, check=None):
+    def run(self, op, payload, *, check=None, land_changed=None):
         check = check or self.capture(payload)
         active = self._active
         project = check()
@@ -119,7 +119,7 @@ class DeskMediaOps:
             raise ValueError("此素材没有绑定当前项目的原音轨")
         target, track = tracks.commit(project, material, target,
                                       confirm_overwrite=payload.get("confirm_overwrite"), check=check,
-                                      cancelled=lambda: self._active is not active)
+                                      cancelled=lambda: self._active is not active, land_changed=land_changed)
         if action == "overwrite" or (material["source"] and not material["source"].get("read_only")
                 and all(material["source"].get(k) == target[k]
                 for k in ("project_id", "category", "language", "item_id"))):
@@ -161,13 +161,15 @@ class DeskMediaOps:
             os.rename(temporary, path)  # Windows refuses an intervening file.
             destination = path
             left, right, _ = desk.timeline(material["frames"], material["operations"])
-            row = desk.new_record(project, path, spec=(material["sample_rate"], material["channels"], right - left))
+            row = desk.new_record(project, path, spec=(material["sample_rate"], material["channels"],
+                                           right - left, encoding))
             row["original_name"] = material.get("original_name") or material["name"]
             rows[row["id"]] = row
             return {"material": desk._view(project, row)}
 
         try:
-            desk.render_material(material, temporary)
+            encoding = desk.render_encoding(material)
+            desk.render_material(material, temporary, encoding=encoding)
             return desk.modify(project, insert)
         except Exception:
             if destination is not None:

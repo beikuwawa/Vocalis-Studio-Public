@@ -5,6 +5,7 @@ from contextlib import closing
 from pathlib import Path
 import shutil
 import sqlite3
+import stat
 from tempfile import mkstemp
 import os
 import uuid
@@ -80,6 +81,52 @@ def _report(documents):
             for namespace, value in documents.items()}
 
 
+def _merge_later_receipts(project, identity):
+    """Build 120 published into JSON even when a build 119 SQLite index existed."""
+    from .audio_export import _publication_lock, _register_export
+    from .audio_io import file_hash
+    from .product_context import file_identity
+    from .project_relocation import project_path_context, resolve_project_path
+
+    path = project_record(project, "audio_exports.json")
+    if not path.is_file():
+        return
+    with _publication_lock(path):
+        if audio_state.read_index(project, "project").get("exports_json_checked"):
+            return
+        incoming = _legacy_exports(project, identity)["records"]
+        current = audio_state.read_index(project, "exports", keys={"records": incoming})["records"]
+        context = project_path_context(project)
+        verified = []
+        for key, row in incoming.items():
+            previous = current.get(key)
+            if (not row.get("export_id") or row.get("status") != "succeeded" or row.get("preview")
+                    or not row.get("audio_path") or row.get("project_id") != identity):
+                continue
+            if previous and (row["export_id"] == previous.get("export_id")
+                             or row["export_id"] == previous.get("previous_export_id")
+                             or (row.get("created_at") or "") <= (previous.get("created_at") or "")):
+                continue
+            # Only a demonstrably later publication can displace a SQLite receipt.
+            # A copied file with matching bytes or a rewritten file with the same name is insufficient.
+            target = resolve_project_path(project, row["audio_path"], _context=context)
+            try:
+                stamp = target.lstat()
+            except FileNotFoundError:
+                continue
+            if (not stat.S_ISREG(stamp.st_mode) or getattr(stamp, "st_file_attributes", 0) & 0x400
+                    or list(file_identity(stamp)) != row.get("published_fingerprint")
+                    or file_hash(target) != row.get("export_sha256")):
+                continue
+            verified.append(row)
+        context.verify_unchanged()
+        with audio_state.transaction(project) as db:
+            info = audio_state.read_document(db, "project")
+            if verified:
+                _register_export(project, verified)
+            audio_state.write_document(db, "project", dict(info, exports_json_checked=True))
+
+
 def ensure(project):
     """Only on creation or confirmed opening, never for catalog/preview reads."""
     try:
@@ -88,13 +135,14 @@ def ensure(project):
             return
         with audio_state._connection(project) as db:
             info = audio_state.read_document(db, "project")
-            if info.get("exports_version") == 1:
-                if not db.execute("SELECT 1 FROM audio_row WHERE namespace='exports' "
-                                  "AND collection='pending' LIMIT 1").fetchone():
-                    return
+            pending = db.execute("SELECT 1 FROM audio_row WHERE namespace='exports' "
+                                 "AND collection='pending' LIMIT 1").fetchone()
         if info.get("exports_version") == 1:
-            from .audio_export import recover_exports
-            recover_exports(project)
+            if pending:
+                from .audio_export import recover_exports
+                recover_exports(project)
+            if not info.get("exports_json_checked"):
+                _merge_later_receipts(project, info["project_id"])
             return
         # An existing V1 database already owns the tracks. Only import receipts.
         with audio_state.transaction(project) as db:
@@ -105,9 +153,10 @@ def ensure(project):
                 return
             value = _legacy_exports(project, info["project_id"])
             audio_state.write_document(db, "exports", value)
-            audio_state.write_document(db, "project", dict(info, exports_version=1))
+            audio_state.write_document(db, "project", dict(info, exports_version=1, exports_json_checked=True))
     except sqlite3.Error as exc:
         raise audio_state.AudioStateError(f"音轨数据库初始化失败：{exc}") from exc
+
 
 
 def migrate(project):
@@ -123,7 +172,7 @@ def migrate(project):
         if audio_state.enabled(project):
             raise ValueError("项目音轨数据库已启用：" + str(path))
         documents, lyrics = _legacy_documents(project, descriptor)
-        documents["project"] = {"project_id": descriptor["project_id"], "exports_version": 1}
+        documents["project"] = {"project_id": descriptor["project_id"], "exports_version": 1, "exports_json_checked": True}
         path.parent.mkdir(parents=True, exist_ok=True)
         fd, name = mkstemp(dir=path.parent, prefix=".audio-state-", suffix=".sqlite")
         os.close(fd)

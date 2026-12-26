@@ -11,6 +11,8 @@
 
 namespace vocalis::app {
 namespace {
+const QStringList kEncodings{QStringLiteral("pcm_s16le"), QStringLiteral("pcm_s24le"), QStringLiteral("pcm_s32le")};
+const QStringList kPcmLabels{QStringLiteral("PCM16"), QStringLiteral("PCM24"), QStringLiteral("PCM32")};
 constexpr int kRates[] = {16000, 22050, 32000, 44100, 48000};
 
 bool number_in_range(const QString& text, double minimum, double maximum, double* out) {
@@ -36,7 +38,7 @@ bool snapshot_settings_valid(const QVariantMap& settings) {
   for (const char* key : keys) if (!settings.contains(QLatin1String(key))) return false;
   const int channels = settings.value(QStringLiteral("channels")).toInt();
   return settings.value(QStringLiteral("format")).toString() == QLatin1String("wav")
-      && settings.value(QStringLiteral("encoding")).toString() == QLatin1String("pcm_s16le")
+      && kEncodings.contains(settings.value(QStringLiteral("encoding")).toString())
       && rate_supported(settings.value(QStringLiteral("sample_rate")))
       && (channels == 1 || channels == 2)
       && settings.value(QStringLiteral("loudness_enabled")).typeId() == QMetaType::Bool
@@ -260,6 +262,12 @@ void ProjectAudioSettingsController::setLoudnessEnabled(bool enabled) {
   draft_.insert(QStringLiteral("loudness_enabled"), enabled);
   edited();
 }
+void ProjectAudioSettingsController::setFormatIndex(int index) {
+  if (!loaded_ || loading_ || index == formatIndex()) return;
+  if (index < 0 || index >= kEncodings.size()) { failLocal(QStringLiteral("project.audio_settings.invalid_fields")); return; }
+  draft_.insert(QStringLiteral("encoding"), kEncodings.at(index));
+  edited();
+}
 void ProjectAudioSettingsController::setRateIndex(int index) {
   if (!loaded_ || loading_ || index == rateIndex()) return;
   if (index < 0 || index > 5) { failLocal(QStringLiteral("project.audio_settings.invalid_fields")); return; }
@@ -301,6 +309,14 @@ QString ProjectAudioSettingsController::rootError() const {
       ? label(QStringLiteral("project.audio_settings.root_required")) : QString();
 }
 
+int ProjectAudioSettingsController::formatIndex() const {
+  return int(kEncodings.indexOf(draft_.value(QStringLiteral("encoding")).toString()));
+}
+QStringList ProjectAudioSettingsController::formatOptions() const {
+  QStringList options;
+  for (const auto& label : kPcmLabels) options << QStringLiteral("WAV · ") + label;
+  return options;
+}
 int ProjectAudioSettingsController::rateIndex() const {
   const QVariant value = draft_.value(QStringLiteral("sample_rate"));
   if (!value.isValid() || value.isNull()) return 0;
@@ -337,10 +353,14 @@ QString ProjectAudioSettingsController::appliedToolsSummary() const {
   const QVariant rate = baseline_.value(QStringLiteral("sample_rate"));
   const QString rateText = rate.isNull() ? label(QStringLiteral("project.audio_settings.source_rate"))
       : QString::number(rate.toInt() / 1000.0) + QStringLiteral(" kHz");
-  return loudness + QStringLiteral(" · ") + rateText + QStringLiteral(" · ")
+  const auto encoding = kEncodings.indexOf(baseline_.value(QStringLiteral("encoding")).toString());
+  return loudness + QStringLiteral(" · ") + kPcmLabels.at(encoding) + QStringLiteral(" · ") + rateText + QStringLiteral(" · ")
       + channelOptions().at(baseline_.value(QStringLiteral("channels")).toInt() - 1);
 }
 
-QString ProjectAudioSettingsController::exportSummary() const { return label(QStringLiteral("project.audio_settings.export_summary")); }
+QString ProjectAudioSettingsController::exportSummary() const {
+  return label(QStringLiteral("project.audio_settings.export_summary"),
+               {{QStringLiteral("encoding"), kPcmLabels.value(formatIndex(), QStringLiteral("…"))}});
+}
 
 }  // namespace vocalis::app

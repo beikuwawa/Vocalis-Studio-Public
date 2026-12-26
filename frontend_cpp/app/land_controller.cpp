@@ -437,7 +437,8 @@ LandController::LandController(ServiceClient* client, I18nCatalog* i18n, QObject
                   }
                   return;
                 }
-                if (toolsWorkflow() && !text_of(payload, "material_id").isEmpty()
+                if (toolsWorkflow() && !payload.value("targeted_land_update").toBool()
+                    && !text_of(payload, "material_id").isEmpty()
                     && text_of(payload, "state") == QLatin1String("ready") && payload.value("has_track").toBool()) {
                   const auto id = text_of(payload, "item_id");
                   rows_.patchAudioId(id, text_of(payload, "audio_id"));
@@ -464,7 +465,8 @@ LandController::LandController(ServiceClient* client, I18nCatalog* i18n, QObject
                 }
                 if (category_ == QLatin1String("land") && payload.value("targeted_land_update").toBool()) {
                   const auto state = text_of(payload, "state");
-                  if (payload.contains("revision")) revision_ = payload.value("revision");
+                  if (payload.contains("revision") && payload.value("revision").toLongLong() >= revision_.toLongLong())
+                    revision_ = payload.value("revision");
                   if (generation_running_ && text_of(payload, "item_id") == generation_item_
                       && text_of(payload, "task_id") == generation_task_
                       && (state == QLatin1String("ready") || state == QLatin1String("error")
@@ -4836,7 +4838,7 @@ void LandController::previewExport(const QVariantMap& selection) {
             }
             export_conflicts_ = payload.value(QStringLiteral("conflicts")).toInt();
             if (export_conflicts_ > 0) {
-              // 有同名目标：先让用户确认覆盖（服务会在写入前冻结目标 SHA）。
+              export_selection_.insert(QStringLiteral("target_token"), payload.value(QStringLiteral("target_token")));
               export_confirm_visible_ = true;
               emit exportChanged();
               return;
@@ -4895,6 +4897,7 @@ void LandController::startExport(bool overwrite, bool skipExisting) {
                 export_status_.clear();
                 // 预览之后目标才出现：回到确认条，不静默覆盖。
                 export_conflicts_ = conflicts;
+                export_selection_.insert(QStringLiteral("target_token"), payload.value(QStringLiteral("target_token")));
                 export_confirm_visible_ = true;
               } else {
                 export_status_ = i18n_ ? i18n_->text(QStringLiteral("land.export.none"))

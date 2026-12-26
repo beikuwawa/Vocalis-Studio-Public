@@ -54,7 +54,7 @@ class CompletedExportAdoptionTests(unittest.TestCase):
                     destination.mkdir(parents=True)
                     source = destination / row["filename"]
                     with wave.open(str(source), "wb") as audio:
-                        audio.setparams((1, 2, 8000, 0, "NONE", "not compressed"))
+                        audio.setparams((1, 2, 48000, 0, "NONE", "not compressed"))
                         audio.writeframes((1200).to_bytes(2, "little", signed=True) * 1600)
                     original = source.read_bytes()
                     complete = {"state": "completed", "path": str(source), "fingerprint": _regular_file(source)[1]}
@@ -69,8 +69,8 @@ class CompletedExportAdoptionTests(unittest.TestCase):
                             settings, config, speaker_id="speaker1")
                     if category == "land" and workflow == "tools":
                         with wave.open(str(source), "wb") as audio:
-                            audio.setparams((1, 3, 8000, 0, "NONE", "not compressed"))
-                            audio.writeframes(b"\x00\x10\x00" * 1600)
+                            audio.setparams((1, 1, 8000, 0, "NONE", "not compressed"))
+                            audio.writeframes(b"\x90" * 1600)
                         unsupported = dict(complete, fingerprint=_regular_file(source)[1])
                         with self.assertRaisesRegex(ValueError, "不支持的WAV规格"):
                             adopt_completed_export(project, row, unsupported, settings, config, speaker_id="speaker1")
@@ -105,7 +105,7 @@ class CompletedExportAdoptionTests(unittest.TestCase):
                     self.assertEqual(same_clip["track"]["base_id"], edited["base_id"])
                     self.assertEqual(same_clip["track"]["edit_revision"], 1)
                     # A publishing-record fixture proves a format-only output
-                    # (stereo/16kHz instead of mono/8kHz) still belongs to this
+                    # (stereo/16kHz instead of mono/48kHz) still belongs to this
                     # native clip. No converter or real final export is run.
                     with wave.open(str(source), "wb") as audio:
                         audio.setparams((2, 2, 16000, 0, "NONE", "not compressed"))
@@ -126,7 +126,7 @@ class CompletedExportAdoptionTests(unittest.TestCase):
                     # A truly replaced external file becomes a new base under
                     # CAS, with the saved prior base/edit history still retained.
                     with wave.open(str(source), "wb") as audio:
-                        audio.setparams((1, 2, 8000, 0, "NONE", "not compressed"))
+                        audio.setparams((1, 2, 48000, 0, "NONE", "not compressed"))
                         audio.writeframes((1800).to_bytes(2, "little", signed=True) * 1200)
                     replaced = dict(complete, fingerprint=_regular_file(source)[1])
                     result = adopt_completed_export(project, row, replaced, settings, config, speaker_id="speaker1")

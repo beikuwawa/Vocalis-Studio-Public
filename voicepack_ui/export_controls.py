@@ -121,7 +121,10 @@ class ExportSettingsPanel(QWidget):
         form = QFormLayout(detail_content)
         form.setContentsMargins(theme.space("s"), theme.space("xs"),
                                theme.space("s"), theme.space("xs"))
-        form.addRow(tr('文件格式'), QLabel("WAV · PCM16"))
+        self.encoding = ScrollSafeComboBox()
+        for bits in (16, 24, 32):
+            self.encoding.addItem(f"PCM{bits}", f"pcm_s{bits}le")
+        form.addRow(tr('文件格式') + " · WAV", self.encoding)
         self.rate = ScrollSafeComboBox()
         self.rate.addItem(tr('与源相同（逐条保留）'), None)
         for value in (16000, 22050, 32000, 44100, 48000):
@@ -178,6 +181,7 @@ class ExportSettingsPanel(QWidget):
         self.toggle.toggled.connect(self._summary)
         self.processing_toggle.toggled.connect(self.processing_details.setVisible)
         self.processing_toggle.toggled.connect(self._summary)
+        self.encoding.currentIndexChanged.connect(self._changed)
         self.rate.currentIndexChanged.connect(self._changed)
         self.channels.currentIndexChanged.connect(self._changed)
         self.loudness.toggled.connect(self._changed)
@@ -198,12 +202,13 @@ class ExportSettingsPanel(QWidget):
         return control
 
     def set_scroll_area(self, area):
-        for widget in (self.rate, self.channels, self.target, self.tolerance, self.peak):
+        for widget in (self.encoding, self.rate, self.channels, self.target, self.tolerance, self.peak):
             widget.wheel_scroll_area = area
 
     def _load_controls(self, settings):
         self._loading = True
         self._values = copy.deepcopy(settings)
+        self.encoding.setCurrentIndex(self.encoding.findData(settings["encoding"]))
         self.rate.setCurrentIndex(self.rate.findData(settings["sample_rate"]))
         self.channels.setCurrentIndex(self.channels.findData(settings["channels"]))
         self.loudness.setChecked(settings["loudness_enabled"])
@@ -215,6 +220,7 @@ class ExportSettingsPanel(QWidget):
 
     def values(self):
         return validate_export_settings({**self._values, "sample_rate": self.rate.currentData(),
+            "encoding": self.encoding.currentData(),
             "channels": self.channels.currentData(), "loudness_enabled": self.loudness.isChecked(),
             "target_lufs": self.target.value(), "tolerance_lu": self.tolerance.value(),
             "max_true_peak_dbtp": self.peak.value()})
@@ -226,7 +232,8 @@ class ExportSettingsPanel(QWidget):
         loudness = f"{values['target_lufs']:g} LUFS" if values["loudness_enabled"] else tr('响度统一关闭')
         self.toggle.setIcon(self._chevron_icon(self.toggle.isChecked()))
         self.toggle.setIconSize(QSize(12, 12))
-        self.toggle.setText(tr('导出设置  WAV · {value_1} · {value_2}', value_1=rate, value_2=channel))
+        self.toggle.setText(tr('导出设置  WAV · {value_1} · {value_2}',
+            value_1=f"{self.encoding.currentText()} · {rate}", value_2=channel))
         self.processing_toggle.setIcon(self._chevron_icon(self.processing_toggle.isChecked()))
         self.processing_toggle.setIconSize(QSize(12, 12))
         self.processing_toggle.setText(tr('生成后处理  {value_1} · 最大真峰值 {value_2:g} dBTP', value_1=loudness, value_2=values['max_true_peak_dbtp']))

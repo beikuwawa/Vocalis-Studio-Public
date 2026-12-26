@@ -184,6 +184,7 @@ def _model_summary(root, project_id, speaker_id, version, records, pairs):
 
 def _production_summary(root, config):
     from voicepack_service.production_audio_status import production_audio_status
+    from . import audio_state
     from .product_context import observed_header, land_export_header
     from .air_voicepack import (_load_bundled_air_template, air_audio_item, air_language_status,
                                 load_air_store, validate_filename, voice_items)
@@ -240,10 +241,21 @@ def _production_summary(root, config):
                 break
     current = {key: audio_item(row) for key, row in items.items() if row.get("current_audio")}
     keys = {key: item_export_key(item) for key, item in current.items() if item.get("audio_id")}
-    tracks = read_raw_track_records(root, keys.values()) if keys else {}
     overlap = [keys[k] for k in keys.keys() & observed.keys()]
-    receipts = read_export_records(root, record_keys=overlap)["records"] if overlap else {}
+    if keys and audio_state.enabled(root):
+        # Fresh rows for this read only. Do not expand source/backup paths or copy edit histories.
+        tracks = audio_state.read_index(root, "tracks", keys={"records": keys.values()})["records"]
+        receipts = audio_state.read_index(root, "exports", keys={"records": overlap})["records"] if overlap else {}
+    else:
+        tracks = read_raw_track_records(root, keys.values()) if keys else {}
+        receipts = read_export_records(root, record_keys=overlap)["records"] if overlap else {}
     context = project_path_context(root)
+    tools = config.get("workflow") == "tools"
+
+    @lru_cache(maxsize=None)
+    def local_path(value):
+        return resolve_project_path(root, value, _context=context)
+
     counts = {"not_generated": 0, "not_exported": 0, "exported": 0}
     by_speaker = {row["id"]: dict(counts) for row in config["speakers"]}
     default = (config.get("lyrics") or {}).get("default_speaker_id")
@@ -255,10 +267,13 @@ def _production_summary(root, config):
             record = tracks.get(keys[key])
             track = None
             if track_record_is_current(record, item):
-                path = resolve_project_path(root, record["audio_path"], _context=context)
+                path = local_path(record["audio_path"])
                 track = dict(record, audio_path=str(path))
                 directories.setdefault(path.parent, None)
-            row, _, _ = production_audio_status(item, track, receipts.get(keys[key]), file)
+            receipt = receipts.get(keys[key])
+            if receipt and receipt.get("audio_path") and Path(receipt["audio_path"]) != Path(file["path"]):
+                receipt = dict(receipt, audio_path=str(local_path(receipt["audio_path"])))
+            row, _, _ = production_audio_status(item, track, receipt, file, tools=tools, verify_receipt=True)
             status = row["audio_status"]
         else:
             # 未有音轨 ID 的旧项目仅有槽位上的在轨指针。
@@ -661,14 +676,16 @@ def _blockers_audit(root: Path):
     return _blocker("audit", {"count": len(failures)})
 
 
-def _project_blockers(root: Path, config: dict, lanes: list, shared, use_manager) -> list:
+def _project_blockers(root: Path, config: dict, lanes: list, shared, use_manager, *, production_only=False) -> list:
     speakers = config.get("speakers") if isinstance(config.get("speakers"), list) else []
     speakers = [s for s in speakers if isinstance(s, dict) and str(s.get("id") or "")]
     entries = []
-    for factory in (lambda: _blockers_asr(lanes),
-                    lambda: _blockers_format(lanes),
-                    lambda: _blockers_training(root, speakers, lanes, use_manager, config.get("project_id")),
-                    lambda: _blockers_audit(root)):
+    factories = [] if production_only else [
+        lambda: _blockers_asr(lanes),
+        lambda: _blockers_format(lanes),
+        lambda: _blockers_training(root, speakers, lanes, use_manager, config.get("project_id")),
+    ]
+    for factory in [*factories, lambda: _blockers_audit(root)]:
         try:
             value = factory()
         except Exception:  # 单个阻塞来源坏数据不拖垮整张画布
@@ -688,7 +705,7 @@ def invalidate_production(root):
         _production_cache = None
 
 
-def canvas_overview(project_path, *, packaging=None, records=None, on_lanes=None) -> dict:
+def canvas_overview(project_path, *, packaging=None, records=None, on_lanes=None, production_only=False) -> dict:
     """返回画布投影；任何输入问题都降级为 available=false，绝不抛错。"""
     empty = {"available": False, "lanes": [], "project": {}, "reason": "", "blockers": []}
     raw = str(project_path or "").strip()
@@ -735,6 +752,9 @@ def canvas_overview(project_path, *, packaging=None, records=None, on_lanes=None
     for speaker in speakers:
         if not isinstance(speaker, dict) or not str(speaker.get("id") or ""):
             continue
+        if production_only:
+            lanes.append({"id": speaker["id"], "stations": {}})
+            continue
         try:
             lanes.append(_lane(root, config, speaker, shared, current))
         except Exception as exc:  # 单个说话人坏数据不拖垮整张画布
@@ -768,7 +788,7 @@ def canvas_overview(project_path, *, packaging=None, records=None, on_lanes=None
     }
     # The existing lane projection can be used before scanning formal exports.
     # Keep the early view independent of the final shared state.
-    if on_lanes:
+    if on_lanes and not production_only:
         on_lanes(dict(result, shared=dict(shared),
                       lanes=[dict(row, stations=dict(row["stations"])) for row in lanes]))
     try:
@@ -785,5 +805,6 @@ def canvas_overview(project_path, *, packaging=None, records=None, on_lanes=None
     for row in lanes:
         row["production"] = shared["production_by_speaker"].get(row["id"], shared["production"])
         row["stations"].update({key: shared[key] for key in ("production", "audit", "build")})
-    result["blockers"] = _project_blockers(root, config, lanes, shared, records is not None)
+    result["blockers"] = _project_blockers(root, config, lanes, shared, records is not None,
+                                          production_only=production_only)
     return result

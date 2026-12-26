@@ -125,6 +125,24 @@ class RecentCompletionTests(unittest.TestCase):
         self.wait(lambda: self.settled(project, 0))
         self.assertEqual(self.latest(project)["state"], "ready")
 
+    def test_publication_signal_ignores_initial_load_and_replay_but_not_equal_count_replacement(self):
+        project, config, rows, paths = self.project("Signal")
+        target = paths[rows[0]["item_id"]]
+        pcm(target)
+        self.watch((project, config))
+        self.wait(lambda: self.settled(project, 1))
+        self.assertFalse(any(p.get("publications_changed") for _, p in self.events))
+        replacement = self.root / "replacement.wav"
+        pcm(replacement)
+        replacement.replace(target)
+        self.wait(lambda: self.settled(project, 1) and self.latest(project).get("publications_changed"))
+        self.watch((project, config), generation=2)
+        self.assertEqual(self.latest(project)["generation"], 2)
+        self.assertFalse(self.latest(project).get("publications_changed"))
+        target.unlink()
+        self.wait(lambda: self.settled(project, 0))
+        self.assertTrue(self.latest(project)["publications_changed"])
+
     def test_land_uses_existing_group_mapping_without_initializing_or_adopting(self):
         project, config, rows, paths = self.project("Land", category="land")
         pcm(paths[rows[0]["item_id"]])

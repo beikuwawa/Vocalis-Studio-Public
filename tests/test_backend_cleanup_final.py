@@ -88,7 +88,7 @@ class AudioTrackCleanupTests(unittest.TestCase):
         with mock.patch.object(os, "rename", denied_rename), \
                 mock.patch.object(os, "unlink", denied_cleanup), \
                 mock.patch.object(audio_tracks, "_copy_verified", side_effect=copy_verified), \
-                mock.patch.object(audio_tracks, "pcm16_info", return_value=dict(self.INFO)), \
+                mock.patch.object(audio_tracks, "pcm_info", return_value=dict(self.INFO)), \
                 mock.patch.object(audio_tracks, "_validate_source"), \
                 mock.patch.object(audio_tracks, "_same_prepared", return_value=True), \
                 mock.patch("voicepack_backend.audio_preparation.get_prepared_record", return_value=prepared), \

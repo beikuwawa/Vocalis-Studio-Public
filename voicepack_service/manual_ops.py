@@ -479,7 +479,7 @@ class ManualOps:
             "gain_db": gain,
             "limiter_enabled": limiter,
             "settings_hash": settings_hash(row.get("settings") or ""),
-            "processing_identity": manual_identity(),
+            "processing_identity": manual_identity(encoding=(row.get("settings") or {}).get("encoding", "pcm_s16le")),
         }
 
     # ---- 预览 / 导出 ----

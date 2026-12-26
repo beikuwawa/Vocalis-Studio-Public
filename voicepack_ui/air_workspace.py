@@ -1898,7 +1898,7 @@ class AirVoicepackWorkspace(QWidget):
             if row and specification.get('sample_rate') and specification.get('channels'):
                 self._start_export([row], destination=job.get('destination'), delivery_settings_override={
                     'sample_rate': None, 'channels': specification['channels'],
-                    'format': 'wav', 'encoding': 'pcm_s16le'})
+                    'format': 'wav', 'encoding': specification.get('encoding', 'pcm_s16le')})
 
     def open_manual_export(self, failures=None):
         if isinstance(failures, bool):

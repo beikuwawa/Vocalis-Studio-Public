@@ -59,7 +59,7 @@ def _watch_paths(root, paths, cancelled):
                     files.add(str(path))
             except OSError:
                 pass
-    return directories | files
+    return directories, files
 
 
 def _scan(paths, identities, previous, cancelled, stable_seconds, *, playable=False, project=None):
@@ -157,6 +157,15 @@ class _Scan(QRunnable):
                            project=self.project, playable=self.config.get('workflow') == 'gsv' or self.config.get('require_playable', False))
             result = {'paths': paths, 'values': values,
                       'watches': _watch_paths(root, {key: paths[key] for key in self.identities}, self.cancelled)}
+            if self.paths is None:
+                # The routes are fixed for this watch generation. Resolve notifications
+                # for a file or any watched ancestor without walking all slots again.
+                affected = {}
+                for identity, route in paths.items():
+                    for target in _route_choices(route):
+                        for path in (target, *target.parents):
+                            affected.setdefault(path, set()).add(identity)
+                result['affected'] = affected
         except Exception as exc:
             result = {'error': str(exc)}
         finally:
@@ -194,9 +203,10 @@ class ToolExportCompletionMonitor(QObject):
         super().__init__(parent)
         self.pool = pool or QThreadPool.globalInstance()
         self.include_gsv, self.include_air = bool(include_gsv), bool(include_air)
-        self.watcher = QFileSystemWatcher(self)
-        self.watcher.directoryChanged.connect(self._filesystem_changed)
-        self.watcher.fileChanged.connect(self._file_changed)
+        # On Windows adding the first file to a watched directory can close
+        # the directory handle under Qt's waiting thread. Keep the sets disjoint.
+        self.file_watcher = self._new_watcher(files=True)
+        self.directory_watcher = self._new_watcher(files=False)
         self.timer = QTimer(self)
         self.timer.setSingleShot(True)
         self.timer.setInterval(debounce_ms)
@@ -204,6 +214,7 @@ class ToolExportCompletionMonitor(QObject):
         self.stable_seconds = max(0, stable_ms) / 1000
         self.generation = 0
         self._jobs, self._active, self._context = {}, None, None
+        self._affected = {}
         self._paths, self._values, self._pending, self._retries = None, {}, set(), {}
         self._errors = {}
         self._shutdown_token = threading.Event()
@@ -216,6 +227,40 @@ class ToolExportCompletionMonitor(QObject):
             app.applicationStateChanged.connect(self._application_state)
         if app is not None:
             app.aboutToQuit.connect(self._shutdown)
+
+    def _new_watcher(self, *, files, retiring=None):
+        if retiring is not None:
+            # Qt 6.7 on Windows closes live notification handles in removePaths.
+            # Destruction stops and joins the wait threads before closing them.
+            retiring.blockSignals(True)
+            retiring.deleteLater()
+        watcher = QFileSystemWatcher(self)
+        if files:
+            watcher.fileChanged.connect(self._file_changed)
+        else:
+            watcher.directoryChanged.connect(self._filesystem_changed)
+        return watcher
+
+    def _update_watches(self, directories, files, incremental):
+        failed = []
+        attached = False
+        for is_file, desired in ((False, directories), (True, files)):
+            watcher = self.file_watcher if is_file else self.directory_watcher
+            current = set(watcher.files() if is_file else watcher.directories())
+            # Partial scans know nothing about unrelated routes.
+            if not incremental and current - desired:
+                watcher = self._new_watcher(files=is_file, retiring=watcher)
+                if is_file:
+                    self.file_watcher = watcher
+                else:
+                    self.directory_watcher = watcher
+                current.clear()
+            added = desired - current
+            if added:
+                missed = watcher.addPaths(list(added))
+                failed.extend(missed)
+                attached |= len(missed) < len(added)
+        return failed, attached
 
     def set_context(self, project, settings, rows, config):
         self.stop()
@@ -241,8 +286,10 @@ class ToolExportCompletionMonitor(QObject):
             return
         self._retries.clear()
         self._pending.update(row['item_id'] for row in self._context[2])
-        self.timer.start(0)
+        # QTimer.start(0) would also disable debouncing on every later start().
+        self.timer.stop()
         self._emit()
+        self._launch()
 
     def stop(self):
         self.generation += 1
@@ -252,10 +299,9 @@ class ToolExportCompletionMonitor(QObject):
             if job.finished_event.is_set():
                 self._jobs.pop(identifier, None)
         self._active, self._context, self._paths = None, None, None
+        self._affected.clear()
         self._values, self._pending, self._retries, self._errors = {}, set(), {}, {}
-        watched = self.watcher.files() + self.watcher.directories()
-        if watched:
-            self.watcher.removePaths(watched)
+        self._update_watches(set(), set(), incremental=False)
 
     def _application_state(self, state):
         if state == Qt.ApplicationState.ApplicationActive:
@@ -275,14 +321,15 @@ class ToolExportCompletionMonitor(QObject):
     def _filesystem_changed(self, value):
         if self._context is None:
             return
-        path = Path(value)
-        affected = {identity for identity, route in (self._paths or {}).items()
-                    if any(target == path or path in target.parents for target in _route_choices(route))}
+        affected = self._affected.get(Path(value))
+        if not affected:
+            return
+        checking = self._active or self._pending or self.timer.isActive()
         self._pending.update(affected)
         for identity in affected:
             self._retries.pop(identity, None)
-        if affected:
-            self.timer.start()
+        self.timer.start()
+        if not checking:
             self._emit()
 
     def _launch(self):
@@ -298,7 +345,6 @@ class ToolExportCompletionMonitor(QObject):
         self._jobs[job.identifier] = job
         self._active = job.identifier
         self.pool.start(job)
-        self._emit()
 
     def _finished(self, identifier, generation, result):
         job = self._jobs.pop(identifier, None)
@@ -313,18 +359,15 @@ class ToolExportCompletionMonitor(QObject):
             for identity in job.identities:
                 self._values[identity] = {'state': 'unknown', 'reason': result['error']}
         else:
+            if self._paths is None:
+                self._affected = result['affected']
             self._paths = result['paths']
             self._values.update(result['values'])
-            existing = set(self.watcher.directories() + self.watcher.files())
-            desired = result['watches']
-            if len(job.identities) != len(self._paths):
-                desired.update(existing)  # Unrelated routes were not probed by this incremental job.
-            if existing - desired:
-                self.watcher.removePaths(list(existing - desired))
-            failed = self.watcher.addPaths(list(desired - existing)) if desired - existing else []
+            failed, attached = self._update_watches(
+                *result['watches'], incremental=len(job.identities) != len(self._paths))
             if failed:
                 self._errors['watch'] = tr('目录监控不可用，返回前台时重新核验：{value_1}', value_1='、'.join(failed))
-            if desired - existing - set(failed):
+            if attached:
                 # Close the finite scan-to-watch gap: a file may have appeared
                 # after its first probe but before its directory was watched.
                 # This runs once per newly attached watch, never as polling.

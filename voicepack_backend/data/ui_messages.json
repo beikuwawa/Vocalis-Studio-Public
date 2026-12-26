@@ -7135,9 +7135,9 @@
       "en": "Maximum true peak %g dBTP; processed once on import.",
       "ja": "最大トゥルーピーク %g dBTP。読み込み時に 1 度だけ処理します。"
     },
-    "导出设置 · WAV / PCM16": {
-      "en": "Export settings · WAV / PCM16",
-      "ja": "書き出し設定 · WAV / PCM16"
+    "导出设置 · WAV / {encoding}": {
+      "en": "Export settings · WAV / {encoding}",
+      "ja": "書き出し設定 · WAV / {encoding}"
     },
     "之后生成的音轨": {
       "en": "Future generated tracks",
@@ -14151,9 +14151,9 @@
       "en": "The completed-file adoption record does not match the source, slot, or speaker.",
       "ja": "完成ファイルの採用記録が音源、スロット、または話者と一致しません。"
     },
-    "已有成品为不支持的WAV规格；当前音轨需要单声道或双声道的8～192kHz PCM16 WAV，原文件未修改": {
-      "en": "This completed WAV has an unsupported format. The track requires mono or stereo PCM16 WAV at 8–192 kHz. The original file was not changed.",
-      "ja": "完成WAVの形式に対応していません。現在のトラックには8～192kHzのモノラルまたはステレオPCM16 WAVが必要です。元ファイルは変更していません。"
+    "已有成品为不支持的WAV规格；当前音轨需要单声道或双声道的8～192kHz 整数 PCM16／24／32 WAV，原文件未修改": {
+      "en": "This completed WAV has an unsupported format. The track requires mono or stereo integer PCM16 / PCM24 / PCM32 WAV at 8–192 kHz. The original file was not changed.",
+      "ja": "完成WAVの形式に対応していません。現在のトラックには8～192kHzのモノラルまたはステレオ整数 PCM16 / PCM24 / PCM32 WAVが必要です。元ファイルは変更していません。"
     },
     "当前槽位音频已改变，未覆盖新音轨": {
       "en": "The slot’s audio has changed. The new track was not overwritten.",
@@ -14415,9 +14415,9 @@
       "en": "The file or directory changed during checking. Please recheck.",
       "ja": "確認中にファイルまたはフォルダーが変更されました。再確認してください。"
     },
-    "当前音轨与分配入口需要单声道或双声道的 8～192kHz PCM16 WAV。": {
-      "en": "Current-track editing and allocation require mono or stereo 8–192 kHz PCM16 WAV.",
-      "ja": "現在の音声編集と振り分けには、モノラルまたはステレオの 8～192kHz PCM16 WAV が必要です。"
+    "当前音轨与分配入口需要单声道或双声道的 8～192kHz 整数 PCM16 / PCM24 / PCM32 WAV。": {
+      "en": "Current-track editing and allocation require mono or stereo 8–192 kHz integer PCM16 / PCM24 / PCM32 WAV.",
+      "ja": "現在の音声編集と振り分けには、モノラルまたはステレオの 8～192kHz 整数 PCM16 / PCM24 / PCM32 WAV が必要です。"
     },
     "准确目标路径缺少成品文件。": {
       "en": "The product file is missing at the exact expected path.",
@@ -15223,9 +15223,13 @@
       "en": "The formal product SHA does not match its registration.",
       "ja": "正式成品の SHA が登録と一致しません。"
     },
-    "正式成品不是WAV／PCM16：": {
-      "en": "The formal product is not WAV/PCM16: ",
-      "ja": "正式成品が WAV／PCM16 ではありません："
+    "正式成品须为 8～192 kHz 单声道或双声道整数 PCM16 / PCM24 / PCM32 WAV：": {
+      "en": "The final file must be an 8–192 kHz mono or stereo integer PCM16 / PCM24 / PCM32 WAV: ",
+      "ja": "完成ファイルは 8～192 kHz のモノラルまたはステレオ整数 PCM16 / PCM24 / PCM32 WAV が必要です："
+    },
+    "正式成品须为单声道或双声道整数 PCM16 / PCM24 / PCM32 WAV：": {
+      "en": "The final file must be a mono or stereo integer PCM16 / PCM24 / PCM32 WAV: ",
+      "ja": "完成ファイルはモノラルまたはステレオ整数 PCM16 / PCM24 / PCM32 WAV が必要です："
     },
     "正式成品全静音：": {
       "en": "The formal product is entirely silent: ",

@@ -36,6 +36,14 @@ Window {
     property var materials: []
     property var activeMaterial: ({})
     property var pending: ({})
+    readonly property bool activeWriting: writing(activeMaterial.id)
+
+    function writing(materialId) {
+        if (!materialId) return false
+        for (const id in pending)
+            if (pending[id].writing === materialId) return true
+        return false
+    }
     property string savingCopy: ""
     property var changes: ({})
     property var unsavedByProject: ({})
@@ -66,7 +74,13 @@ Window {
 
     function call(op, payload, callback) {
         const id = api.request("desk.media." + op, payload)
-        if (id) pending[id] = callback || function() {}
+        if (!id) {
+            statusText = qsTr("调度台未连接到制作项目，请返回制作页后重试")
+            return ""
+        }
+        const requests = Object.assign({}, pending)
+        requests[id] = {done:callback, writing:(op === "commit" || op === "overwrite") ? payload.material_id : ""}
+        pending = requests
         return id
     }
     function list() {
@@ -146,9 +160,14 @@ Window {
     function dragMaterial(row) {
         // Flushing an edit can replace the ListView delegate during this gesture.
         const m = row.id === activeMaterial.id ? activeMaterial : row
+        if (writing(m.id)) {
+            statusText = qsTr("此素材正在写入音轨，请稍后再拖动")
+            return
+        }
         flush()
-        api.beginDrag(shelf, "material", {material_id:m.id, file_version:m.file_version,
-                                          operations:m.operations || []})
+        if (!api.beginDrag(shelf, "material", {material_id:m.id, file_version:m.file_version,
+                                               operations:m.operations || []}))
+            statusText = qsTr("未放入音轨。请拖到未锁定的目标波形上。")
     }
     function commitMaterial(material, target, overwrite) {
         flush()
@@ -166,6 +185,7 @@ Window {
     }
     function prepareDrop(material, slot) {
         flush()
+        statusText = qsTr("正在核对目标音轨…")
         call("target", slot, function(data) {
             if (data.requires_confirmation) {
                 ask(qsTr("替换目标槽的当前音轨？"), data.target.filename,
@@ -174,7 +194,10 @@ Window {
         })
     }
     function ask(title, detail, action) {
-        if (confirmation) return
+        if (confirmation) {
+            statusText = qsTr("请先处理当前确认，再重新操作")
+            return
+        }
         confirmation = {title:title,detail:detail,action:action}
         confirmPopup.open()
     }
@@ -320,12 +343,14 @@ Window {
         function onLeavingProduction() { desk.dismiss() }
         function onProjectChanged() { desk.resetProject() }
         function onReplied(op, id, result, error) {
-            const done = desk.pending[id]
-            if (!done) return
-            delete desk.pending[id]
+            const request = desk.pending[id]
+            if (!request) return
+            const requests = Object.assign({}, desk.pending)
+            delete requests[id]
+            desk.pending = requests
             if (id === desk.savingCopy) desk.savingCopy = ""
             if (error) { desk.statusText = error; return }
-            done(result)
+            if (request.done) request.done(result)
         }
         function onAssignRequested(material, target) { desk.prepareDrop(material, target) }
     }
@@ -381,10 +406,7 @@ Window {
                     objectName: "audioDeskCancelWrite"
                     Layout.preferredHeight: 29
                     label: qsTr("取消")
-                    onActivated: {
-                        desk.confirmation = null
-                        confirmPopup.close()
-                    }
+                    onActivated: confirmPopup.close()
                 }
                 DeskGlassButton {
                     objectName: "audioDeskConfirmWrite"
@@ -400,7 +422,10 @@ Window {
                 }
             }
         }
-        onClosed: if (desk.confirmation !== null) desk.confirmation = null
+        onAboutToHide: {
+            if (desk.confirmation) desk.statusText = qsTr("已取消替换")
+            desk.confirmation = null
+        }
     }
 
     DeskWindowFrame {
@@ -423,7 +448,7 @@ Window {
         DeskGlassButton {
             label: qsTr("移除素材")
             compact: true
-            enabled: !!desk.activeMaterial.id
+            enabled: !!desk.activeMaterial.id && !desk.activeWriting
             onActivated: {
                 desk.flush()
                 const id = desk.activeMaterial.id
@@ -615,6 +640,8 @@ Window {
             }
             Rectangle {
                 id: editorCard
+                // Only the material being written can be rebound by its reply.
+                enabled: !desk.activeWriting
                 Layout.fillWidth: true
                 Layout.fillHeight: true
                 radius: 10
@@ -659,7 +686,7 @@ Window {
                 DeskGlassButton {
                     objectName: "audioDeskSaveAs"
                     Layout.preferredHeight: 30
-                    label: qsTr("另存为新音频"); enabled: !!desk.activeMaterial.id && !desk.savingCopy
+                    label: qsTr("另存为新音频"); enabled: !!desk.activeMaterial.id && !desk.savingCopy && !desk.activeWriting
                     onActivated: desk.saveAsNew()
                 }
                 DeskGlassButton {
@@ -667,7 +694,7 @@ Window {
                     Layout.preferredHeight: 30
                     emphasized: enabled
                     label: qsTr("替换原音轨")
-                    enabled: !!(desk.activeMaterial.source && desk.activeMaterial.source.item_id && !desk.activeMaterial.source.read_only)
+                    enabled: !desk.activeWriting && !!(desk.activeMaterial.source && desk.activeMaterial.source.item_id && !desk.activeMaterial.source.read_only)
                     onActivated: desk.overwriteBound()
                 }
                 Item { Layout.fillWidth: true }
@@ -679,6 +706,9 @@ Window {
                     font.pixelSize: 11
                     font.family: "Cascadia Mono, Consolas"
                     Layout.maximumWidth: 260
+                    HoverHandler { id: statusHover }
+                    ToolTip.visible: truncated && statusHover.hovered
+                    ToolTip.text: text
                 }
             }
         }

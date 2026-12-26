@@ -39,9 +39,6 @@ LAND_CHANGE_LIMIT = 200
 # 与 audio_edits / flow.infer 同一组可导入后缀；其它文件先拒，别让 ffmpeg 决定。
 AUDIO_SUFFIXES = frozenset((".wav", ".flac", ".mp3", ".m4a", ".aac", ".ogg", ".opus", ".wma",
                             ".aiff", ".aif", ".alac"))
-# 明确插入的静音长度与格式（docs/land_workspace.md：0.1 秒全零 PCM16）。
-SILENCE_SECONDS = 0.1
-SILENCE_RATE = 48000
 
 
 def _int(value, default=0):
@@ -92,6 +89,18 @@ def _audio_row_projection(item_id, row):
         "audio_id": str(audio.get("audio_id") or ""),
         "audio_state": str(audio.get("state") or ""),
     }
+
+
+def _land_audio_update(project, item_id, audio_id):
+    """Return the authoritative revision, and only a confirmed matching audio change."""
+    from voicepack_backend.land_voicepack import load_land_store_raw
+
+    store = load_land_store_raw(project, slot_keys=(item_id,))
+    update = {"revision": store["revision"]}
+    row = store["items"].get(item_id)
+    if audio_id and row and (row.get("current_audio") or {}).get("audio_id") == audio_id:
+        update["item"] = dict(_audio_row_projection(item_id, row), confirmed=True)
+    return update
 
 
 def _row_projection(item_id, row):
@@ -375,9 +384,10 @@ def _audio_waveform_work(project, request, _unused):
 
 def _preview_pcm(raw, patch):
     """Decode for display only. The player always opens the original source."""
+    from voicepack_backend.pcm_wav import read_pcm
     try:
-        audio = wave.open(io.BytesIO(raw), "rb")
-    except (wave.Error, EOFError) as exc:
+        info, payload = read_pcm(None, raw_bytes=raw)
+    except ValueError as exc:
         if not patch:
             raise
         import subprocess
@@ -394,13 +404,11 @@ def _preview_pcm(raw, patch):
             rate, channels = audio.getframerate(), audio.getnchannels()
             payload = audio.readframes(audio.getnframes())
         return rate, channels, len(payload) // (channels * 2), 2, 0, payload
-    with audio:
-        rate, channels, frames = audio.getframerate(), audio.getnchannels(), audio.getnframes()
-        width = audio.getsampwidth()
-        if (audio.getcomptype() != "NONE" or width not in ((1, 2, 3, 4) if patch else (2,))
-                or not 8000 <= rate <= 192000 or channels not in (1, 2) or not frames):
-            raise ValueError("来源音频格式无效" if patch else "目录成品不是支持的 PCM16 WAV")
-        return rate, channels, frames, width, width * 8, audio.readframes(frames)
+    rate, channels = info["sample_rate"], info["channels"]
+    width = info["sample_width"]
+    if not 8000 <= rate <= 192000 or channels not in (1, 2):
+        raise ValueError("来源音频格式无效" if patch else "目录成品不是支持的整数 PCM WAV")
+    return rate, channels, info["frames"], width, width * 8, payload
 
 
 def _directory_wave_work(project, request, _unused):
@@ -1771,9 +1779,15 @@ class LandOps:
                 blocked.append({"item_id": row["item_id"], "filename": filename, "reason": "no_route"})
                 continue
             target = Path(destination) / filename
+            try:
+                observed = target.stat()
+            except FileNotFoundError:
+                observed = None
+            except OSError as exc:
+                raise ProjectOpsError("land_export_failed", {"detail": str(exc)}) from exc
             items.append({"item_id": row["item_id"], "filename": filename,
                           "destination": str(destination), "target": str(target),
-                          "exists": target.exists(), "item": item, "track": track})
+                          "exists": observed is not None, "target_stat": observed, "item": item, "track": track})
         return settings, items, blocked
 
     def _export_store_reader(self, project):
@@ -1827,9 +1841,14 @@ class LandOps:
             selected = self._export_item_ids(store, payload, config["category"])
             settings, items, blocked = self._export_plan(project, store, selected,
                 direct_track_export=True, config=config)
+            if overwrite and "target_token" in payload and payload["target_token"] != self._target_token(items):
+                raise ProjectOpsError("land_export_failed", {"detail": "导出目标在确认期间已变化，请重新导出并核对同名文件。"})
             if preview:
-                return self._export_summary(items, blocked), None
-            result, groups = self._prepare_export_groups(settings, items, blocked, overwrite, skip_existing)
+                result, groups = self._export_summary(items, blocked), None
+            else:
+                result, groups = self._prepare_export_groups(settings, items, blocked, overwrite, skip_existing)
+            if result["conflicts"]:
+                result["target_token"] = self._target_token(items)
             if groups:
                 from voicepack_service.track_delivery_preparation import await_current
                 selected_items = [row for _, group, _ in groups[0] for row in group]
@@ -1856,6 +1875,15 @@ class LandOps:
         self._queue_audio_io(prepare, dispatch, reply, "land_export_failed")
 
     @staticmethod
+    def _target_token(items):
+        # Cover the open confirmation dialog with the plan's stat results. Only
+        # confirmed overwrites need the full content hashes used at publication.
+        from voicepack_backend.product_context import file_identity
+        from voicepack_backend.storage import object_hash
+        return object_hash([(row["item_id"], row["target"], file_identity(row["target_stat"]))
+                            for row in items if row["exists"]])
+
+    @staticmethod
     def _export_summary(items, blocked):
         groups = {}
         for entry in items:
@@ -1875,6 +1903,7 @@ class LandOps:
         if not items:
             return result, None
 
+        from stat import S_ISREG
         from voicepack_backend.audio_io import file_hash
 
         groups = {}
@@ -1886,7 +1915,7 @@ class LandOps:
             for entry in group:
                 target = Path(entry["target"])
                 if entry["exists"]:
-                    if not target.is_file():
+                    if not S_ISREG((entry.get("target_stat") or target.stat()).st_mode):
                         raise ProjectOpsError("land_export_failed",
                                               {"detail": "导出目标不是普通文件：%s" % target})
                     if skip_existing:
@@ -2057,13 +2086,8 @@ class LandOps:
             self._request_audio_states(Path(project_path).resolve(), [item_id], str(item.get("language") or ""))
         linked = {}
         if targeted and state in ("ready", "error", "needs_manual", "pending", "outdated"):
-            from voicepack_backend.land_voicepack import load_land_store_raw
-            store = load_land_store_raw(project_path, slot_keys=(item_id,))
-            linked["revision"] = store["revision"]
-            row = store["items"].get(item_id)
-            if (state == "ready" and record.get("track_id") and row is not None
-                    and (row.get("current_audio") or {}).get("audio_id") == item.get("audio_id")):
-                linked["item"] = dict(_audio_row_projection(item_id, row), confirmed=True)
+            audio_id = item.get("audio_id") if state == "ready" and record.get("track_id") else None
+            linked = _land_audio_update(project_path, item_id, audio_id)
         self._emit("land.audio.changed", {
             "item_id": item_id,
             "task_id": str(item.get("task_id") or ""),
@@ -2644,9 +2668,8 @@ class LandOps:
                 directory = processing_path(project, "cache") / "land_silence" / uuid.uuid4().hex
                 directory.mkdir(parents=True, exist_ok=False)
                 path = directory / "0.1s.wav"
-                with wave.open(str(path), "wb") as audio:
-                    audio.setparams((1, 2, SILENCE_RATE, 0, "NONE", "not compressed"))
-                    audio.writeframes(b"\0\0" * int(SILENCE_RATE * SILENCE_SECONDS))
+                from voicepack_backend.pcm_wav import write_slot_silence
+                write_slot_silence(path, settings)
             return path
 
         if self._uses_atomic_locked_tracks(project):

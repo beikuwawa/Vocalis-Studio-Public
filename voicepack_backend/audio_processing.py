@@ -11,15 +11,15 @@ import math
 import os
 import re
 import shutil
-import struct
 import subprocess
 import sys
 import time
-import wave
 from pathlib import Path
 
+from .export_settings import validate_pcm_encoding
+from .pcm_wav import WIDTHS, pcm_samples, wav_stream_structure, wav_structure as _wav_structure
 from .storage import object_hash, write_json
-from .audio_io import file_hash, cached_value, read_bytes
+from .audio_io import file_hash, cached_value, peek_value, read_bytes
 
 DEFAULT_PROCESSING = {"format": "wav", "encoding": "pcm_s16le", "sample_rate": None,
     "channels": 1, "loudness_enabled": True, "target_lufs": -10.0,
@@ -51,16 +51,22 @@ _PROCESSING_IDENTITY = {"algorithm_id": "bounded-speech-dynamics-v1", "policy": 
 }}
 
 
-def processing_identity(*, automatic_prepare=False):
+def _float_encoding(encoding):
+    return "pcm_f32le" if encoding == "pcm_s16le" else "pcm_f64le"
+
+
+def processing_identity(*, automatic_prepare=False, encoding="pcm_s16le"):
     """A caller-owned copy of every processing choice, suitable for freezing."""
     if automatic_prepare:
         from .audio_loudness_match import MATCH_POLICY
         return {"algorithm_id": "speech-fixed-gain-prepare-v4", "policy": dict(MATCH_POLICY)}
-    return copy.deepcopy(_PROCESSING_IDENTITY)
+    identity = copy.deepcopy(_PROCESSING_IDENTITY)
+    identity["policy"]["source"].update(prepared_encoding=_float_encoding(encoding), final_encoding=encoding)
+    return identity
 
 
-def _processing_policy(frozen, *, automatic_prepare=False):
-    identity = processing_identity(automatic_prepare=automatic_prepare)
+def _processing_policy(frozen, *, automatic_prepare, encoding):
+    identity = processing_identity(automatic_prepare=automatic_prepare, encoding=encoding)
     if frozen is not None and frozen != identity:
         raise ValueError("处理算法或参数已更新，请重新提交音频处理任务")
     return identity
@@ -106,8 +112,9 @@ def processing_settings(value):
         settings["sample_rate"] = None
     if settings["sample_rate"] is not None:
         settings["sample_rate"] = int(settings["sample_rate"])
-    if settings["format"].lower() != "wav" or settings["encoding"] != "pcm_s16le":
-        raise ValueError("当前导出仅支持 WAV / PCM16")
+    if settings["format"].lower() != "wav":
+        raise ValueError("当前导出仅支持 WAV")
+    validate_pcm_encoding(value)
     if settings["sample_rate"] not in (None, 16000, 22050, 32000, 44100, 48000):
         raise ValueError("不支持的导出采样率")
     if settings["channels"] in ("mono", "单声道"):
@@ -222,97 +229,117 @@ def _filter(settings, measured=None):
     return result
 
 
-def pcm16_info(path, *, cancelled=None):
-    """Complete PCM16 decode, with sample peak distinct from true peak."""
+def source_info(path, *, cancelled=None):
+    """Inspect an incoming source without imposing the delivery encoding."""
     if cancelled and cancelled():
         raise ProcessingCancelled("音频处理已取消")
-    return cached_value(path, "pcm16_info", lambda: _pcm16_info(path, cancelled))
+    return cached_value(path, "source_info", lambda: _source_info(path, cancelled, external=True))
 
 
-def _pcm16_info(path, cancelled):
-    peak, square, samples_count = 0, 0.0, 0
-    with wave.open(io.BytesIO(read_bytes(path)), "rb") as wav:
-        info = {"sample_rate": wav.getframerate(), "channels": wav.getnchannels(),
-                "sample_width": wav.getsampwidth(), "frames": wav.getnframes(), "encoding": "pcm_s16le"}
-        if wav.getcomptype() != "NONE" or wav.getsampwidth() != 2 or info["frames"] < 1:
-            raise ValueError("最终文件必须为非空 PCM16 WAV")
-        while True:
-            if cancelled and cancelled():
-                raise ProcessingCancelled("音频处理已取消")
-            chunk = wav.readframes(65536)
-            if not chunk:
-                break
-            values = array.array("h")
-            values.frombytes(chunk)
-            if sys.byteorder != "little":
-                values.byteswap()
-            samples_count += len(values)
-            for value in values:
-                peak = max(peak, abs(value))
-                square += value * value
-    if samples_count != info["frames"] * info["channels"]:
-        raise ValueError("最终 WAV 数据被截断")
-    if peak == 0:
-        raise ValueError("最终音频为全静音，未发布")
-    info.update(duration=info["frames"] / info["sample_rate"],
-                sample_peak_dbfs=20 * math.log10(peak / 32768),
-                rms_dbfs=20 * math.log10(math.sqrt(square / samples_count) / 32768))
+def pcm_info(path, *, cancelled=None):
+    """Validated, non-silent integer track. Intentional silence has its own binding."""
+    if cancelled and cancelled():
+        raise ProcessingCancelled("音频处理已取消")
+    info = cached_value(path, "source_info", lambda: _source_info(path, cancelled, external=False))
+    if info.get("container") or info["encoding"] not in WIDTHS:
+        raise ValueError("最终文件必须为整数 PCM16、PCM24 或 PCM32 WAV")
     return info
 
 
-def _wav_structure(path, *, raw_bytes=None):
-    """Read RIFF PCM/float headers without Python 3.11's float-WAV limitation."""
-    path = Path(path)
-    size = len(raw_bytes) if raw_bytes is not None else path.stat().st_size
-    with (io.BytesIO(raw_bytes) if raw_bytes is not None else path.open("rb")) as stream:
+pcm16_info = pcm_info  # Legacy callers and project tools.
+
+
+def _probe_stream(path):
+    """Probe metadata only. Packet count/duration do not equal decoded PCM frames."""
+    from .tool_paths import get_tool_paths
+    cmd = [str(get_tool_paths().export_ffprobe), "-v", "error", "-protocol_whitelist", "file,pipe",
+           "-format_whitelist", "flac,mp3,mov,mp4,m4a,3gp,3g2,mj2,aac,ogg,asf,aiff",
+           "-i", str(path), "-select_streams", "a:0",
+           "-show_entries", "stream=channels,sample_rate,codec_name:format=format_name", "-of", "json"]
+    probe = subprocess.run(cmd, stdin=subprocess.DEVNULL, capture_output=True,
+                           creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
+    result = json.loads(probe.stdout or b"{}")
+    if probe.returncode or not result.get("streams"):
+        raise ValueError("本地音频格式不支持或文件损坏")
+    stream = result["streams"][0]
+    rate, channels = int(stream.get("sample_rate", 0)), int(stream.get("channels", 0))
+    if not rate or not channels or not stream.get("codec_name"):
+        raise ValueError("无法读取本地音频的编码、采样率或声道")
+    return {"sample_rate": rate, "channels": channels, "encoding": stream["codec_name"],
+            "container": result["format"]["format_name"]}
+
+
+def _processing_source(path, cancelled):
+    if cancelled and cancelled():
+        raise ProcessingCancelled("音频处理已取消")
+    cached = peek_value(path, "source_info")
+    if cached is not None:
+        return cached
+    # Direct processing can bypass registration. Malformed RIFF is never
+    # sent through a more permissive demuxer.
+    with path.open("rb") as stream:
         header = stream.read(12)
-        if len(header) != 12 or header[:4] != b"RIFF" or header[8:] != b"WAVE":
-            raise ValueError("音频不是可解码的 RIFF WAV")
-        declared_end = struct.unpack("<I", header[4:8])[0] + 8
-        if declared_end > size or declared_end < 12:
-            raise ValueError("WAV 文件头或音频数据被截断")
-        fmt, data = None, None
-        while stream.tell() + 8 <= declared_end:
-            chunk_id, length = struct.unpack("<4sI", stream.read(8))
-            offset = stream.tell()
-            if offset + length > declared_end:
-                raise ValueError("WAV 数据块被截断")
-            if chunk_id == b"fmt ":
-                if length < 16:
-                    raise ValueError("WAV 格式信息不完整")
-                fmt = stream.read(min(length, 40))
-            elif chunk_id == b"data":
-                if data is not None:
-                    raise ValueError("不支持含多个数据块的 WAV")
-                data = (offset, length)
-            stream.seek(offset + length + (length & 1))
-        if fmt is None or data is None:
-            raise ValueError("WAV 缺少格式或音频数据")
-    tag, channels, rate, _, alignment, bits = struct.unpack("<HHIIHH", fmt[:16])
-    if tag == 0xfffe:
-        if len(fmt) < 40 or fmt[28:40] != b"\x00\x00\x10\x00\x80\x00\x00\xaa\x00\x38\x9b\x71":
-            raise ValueError("不支持的 WAV 扩展编码")
-        tag = struct.unpack("<I", fmt[24:28])[0]
-    if tag not in (1, 3) or channels < 1 or rate < 1 or bits % 8 or alignment != channels * (bits // 8):
-        raise ValueError("源音频不是有效 PCM 或浮点 WAV")
-    if (tag == 1 and bits not in (8, 16, 24, 32)) or (tag == 3 and bits not in (32, 64)):
-        raise ValueError("不支持的 WAV 位深")
-    if data[1] == 0 or data[1] % alignment:
-        raise ValueError("WAV 音频为空或帧数据不完整")
-    frames = data[1] // alignment
-    encoding = ("pcm_u8" if bits == 8 else "pcm_s%dle" % bits) if tag == 1 else "pcm_f%dle" % bits
-    info = {"sample_rate": rate, "channels": channels, "sample_width": bits // 8,
-        "frames": frames, "duration": frames / rate, "encoding": encoding}
-    return info, data
+        if header[:4] == b"RIFF" or header[8:12] == b"WAVE":
+            stream.seek(0)
+            return wav_stream_structure(stream, os.fstat(stream.fileno()).st_size)[0]
+    return cached_value(path, "source_info", lambda: _probe_stream(path))
+
+
+def _source_info(path, cancelled, *, external):
+    data = read_bytes(path)
+    if external and data[:4] != b"RIFF" and data[8:12] != b"WAVE":
+        return _probe_stream(path)
+    info, (offset, size) = _wav_structure(path, raw_bytes=data)
+    if info["encoding"] not in WIDTHS:
+        return info  # Supported float and unsigned input are decoded by the preparation step.
+    width = info["sample_width"]
+    scale = 1 << (8 * width - 1)
+    peak = 0
+    square = 0.0 if width == 2 else 0  # Match legacy PCM16 source registration exactly.
+    block = 65536 * width * info["channels"]
+    payload = memoryview(data)[offset:offset + size]
+    for start in range(0, size, block):
+        if cancelled and cancelled():
+            raise ProcessingCancelled("音频处理已取消")
+        for value in pcm_samples(payload[start:start + block], width):
+            peak = max(peak, abs(value))
+            square += value * value
+    if peak == 0:
+        raise ValueError("最终音频为全静音，未发布")
+    info.update(sample_peak_dbfs=20 * math.log10(peak / scale),
+                rms_dbfs=20 * math.log10(math.sqrt(square / (size // width)) / scale))
+    return info
+
+
+def _double_resample(rate, channels):
+    # Declaring only the output format dbl leaves swresample free to mix in
+    # single precision, losing PCM32 low bits. Set its internal format as well.
+    layout = "mono" if channels == 1 else "stereo"
+    return f"aresample={rate}:ochl={layout}:tsf=dblp:osf=dbl:dither_method=none"
+
+
+def _prepare_signal(source, source_info, prepared, settings, rate, ffmpeg, work, cancelled):
+    # The frozen target policy gives the minimum working precision. Inputs
+    # beyond the legacy PCM16 contract must retain low bits up to quantization
+    # even for a PCM16 target. prepared_specification records the actual codec.
+    codec = (_float_encoding(settings["encoding"]) if source_info["encoding"] == "pcm_s16le"
+             else "pcm_f64le")
+    # Select the same stream as _probe_stream, even if another track is flagged default.
+    args = ["-v", "error", "-xerror", "-protocol_whitelist", "file,pipe",
+            "-i", str(source), "-map", "0:a:0", "-vn"]
+    if codec == "pcm_f64le":
+        args += ["-af", _double_resample(rate, settings["channels"])]
+    args += ["-ac", str(settings["channels"]), "-ar", str(rate), "-c:a", codec, str(prepared)]
+    _run(ffmpeg, args, work, "01_channels", cancelled)
 
 
 def _float_info(path, cancelled=None, *, reuse_bytes=False, window_peaks=None):
     data = read_bytes(path) if reuse_bytes else None
     info, (offset, size) = _wav_structure(path, raw_bytes=data)
-    if info["encoding"] != "pcm_f32le":
-        raise ValueError("冻结的编辑源必须为浮点 PCM32 WAV")
+    if info["encoding"] not in ("pcm_f32le", "pcm_f64le"):
+        raise ValueError("冻结的编辑源必须为浮点 PCM32 或 PCM64 WAV")
     peak, count = 0., 0
-    block_bytes = (max(1, round(info["sample_rate"] * .010)) * info["channels"] * 4
+    block_bytes = (max(1, round(info["sample_rate"] * .010)) * info["channels"] * info["sample_width"]
                    if window_peaks is not None else 262144)
     with (io.BytesIO(data) if data is not None else Path(path).open("rb")) as stream:
         stream.seek(offset)
@@ -323,7 +350,7 @@ def _float_info(path, cancelled=None, *, reuse_bytes=False, window_peaks=None):
             chunk = stream.read(min(block_bytes, remaining))
             if not chunk:
                 raise ValueError("浮点 WAV 数据被截断")
-            values = array.array("f")
+            values = array.array("f" if info["sample_width"] == 4 else "d")
             values.frombytes(chunk)
             if sys.byteorder != "little":
                 values.byteswap()
@@ -377,7 +404,9 @@ def _acceptance_reasons(final, crosscheck, settings, tolerance):
 
 
 def _verify_candidate(path, work, prefix, settings, prepared_info, ffmpeg, cancelled, policy, *, tolerance):
-    info = pcm16_info(path, cancelled=cancelled)
+    info = pcm_info(path, cancelled=cancelled)
+    if info["encoding"] != settings["encoding"]:
+        raise ValueError("最终 WAV 编码与目标位深不一致")
     for key in ("sample_rate", "channels", "frames"):
         if info[key] != prepared_info[key]:
             raise ValueError("最终 WAV %s 与冻结编辑源不一致（%s / %s）；未发布" % (key, info[key], prepared_info[key]))
@@ -397,8 +426,9 @@ def _verify_candidate(path, work, prefix, settings, prepared_info, ffmpeg, cance
 def _timeline_filter(prepared_info):
     # alimiter compensates its own lookahead. Resampler flushing can emit extra
     # frames; trim only these. A shortage is a failure, never padded with silence.
-    return "aresample=%d:resampler=swr,atrim=end_sample=%d,asetpts=PTS-STARTPTS" % (
-        prepared_info["sample_rate"], prepared_info["frames"])
+    precision = ":tsf=dblp:osf=dbl" if prepared_info["encoding"] == "pcm_f64le" else ""
+    return "aresample=%d:resampler=swr%s,atrim=end_sample=%d,asetpts=PTS-STARTPTS" % (
+        prepared_info["sample_rate"], precision, prepared_info["frames"])
 
 
 def _compressor_filter(threshold, tier, policy):
@@ -408,14 +438,18 @@ def _compressor_filter(threshold, tier, policy):
         options["level_in"], options["mix"], options["mode"], options["detection"], options["link"])
 
 
+def _gain_filter(gain, prepared_info):
+    return "volume=%.8fdB" % gain + (":precision=double" if prepared_info["encoding"] == "pcm_f64le" else "")
+
+
 def _dynamics_filter(compressor, gain, limit_db, prepared_info, policy):
     options = policy["limiter"]
     rate = prepared_info["sample_rate"]
     ceiling = 10 ** (limit_db / 20)
     limiter = "alimiter=limit=%.10f:attack=%s:release=%s:level_in=%s:level_out=%s:level=false:latency=true:asc=false" % (
         ceiling, options["attack_ms"], options["release_ms"], options["level_in"], options["level_out"])
-    return "%s,volume=%.8fdB,aresample=%d:resampler=%s,%s,%s" % (
-        compressor, gain, rate * options["oversample_factor"], options["resampler"], limiter, _timeline_filter(prepared_info))
+    return "%s,%s,aresample=%d:resampler=%s,%s,%s" % (
+        compressor, _gain_filter(gain, prepared_info), rate * options["oversample_factor"], options["resampler"], limiter, _timeline_filter(prepared_info))
 
 
 def process_audio(source, work_directory, settings, ffmpeg, *, cancelled=None, stage=None,
@@ -423,7 +457,8 @@ def process_audio(source, work_directory, settings, ffmpeg, *, cancelled=None, s
     """Prepare current tracks with fixed gain; preserve the legacy effects path."""
     try:
         settings = processing_settings(settings)
-        identity = _processing_policy(processing_policy, automatic_prepare=automatic_prepare)
+        encoding = settings["encoding"]
+        identity = _processing_policy(processing_policy, automatic_prepare=automatic_prepare, encoding=encoding)
         policy = identity["policy"]
         source = Path(source).resolve()
         ffmpeg = Path(ffmpeg).resolve()
@@ -460,7 +495,7 @@ def process_audio(source, work_directory, settings, ffmpeg, *, cancelled=None, s
             "filters": filters, "strength": strength, "accepted": False}
         candidates.append(candidate)
         _run(ffmpeg, ["-i", str(prepared), "-af", filters, "-ar", str(rate),
-            "-ac", str(settings["channels"]), "-c:a", "pcm_s16le", str(path)], work, name, cancelled)
+            "-ac", str(settings["channels"]), "-c:a", encoding, str(path)], work, name, cancelled)
         candidate.update(_verify_candidate(path, work, name, settings, prepared_info, ffmpeg, cancelled, policy, tolerance=tolerance))
         save(candidate)
         return candidate
@@ -478,14 +513,13 @@ def process_audio(source, work_directory, settings, ffmpeg, *, cancelled=None, s
         return {"path": str(output), "sha256": file_hash(output), "measurement": diagnostics, **info}
 
     try:
-        source_info, _ = _wav_structure(source)
+        source_info = _processing_source(source, cancelled)
         rate = settings["sample_rate"] or source_info["sample_rate"]
         diagnostics["source_specification"] = source_info
         notify("声道处理")
         # Both analysis and application consume the same frozen final-channel
         # float source, with resampling performed before any loudness operation.
-        _run(ffmpeg, ["-v", "error", "-i", str(source), "-vn", "-ac", str(settings["channels"]),
-            "-ar", str(rate), "-c:a", "pcm_f32le", str(prepared)], work, "01_channels", cancelled)
+        _prepare_signal(source, source_info, prepared, settings, rate, ffmpeg, work, cancelled)
         window_peaks = [] if automatic_prepare else None
         prepared_info = _float_info(prepared, cancelled, reuse_bytes=automatic_prepare, window_peaks=window_peaks)
         if prepared_info["sample_rate"] != rate or prepared_info["channels"] != settings["channels"]:
@@ -498,7 +532,7 @@ def process_audio(source, work_directory, settings, ffmpeg, *, cancelled=None, s
                                   diagnostics, cancelled, notify)
         timeline = _timeline_filter(prepared_info)
         if not settings["loudness_enabled"]:
-            notify("PCM16 编码")
+            notify("PCM%d 编码" % (WIDTHS[encoding] * 8))
             candidate = encode("03_encode", timeline, "disabled", {"compression_tier": None, "gain_db": 0.}, settings["tolerance_lu"])
             return finish(candidate)
 
@@ -510,7 +544,7 @@ def process_audio(source, work_directory, settings, ffmpeg, *, cancelled=None, s
         legacy_path = work / "03_normalize.wav"
         legacy_filter = _filter(settings, first) + "," + timeline
         applied = _measurement(_run(ffmpeg, ["-i", str(prepared), "-af", legacy_filter,
-            "-ar", str(rate), "-ac", str(settings["channels"]), "-c:a", "pcm_s16le", str(legacy_path)],
+            "-ar", str(rate), "-ac", str(settings["channels"]), "-c:a", encoding, str(legacy_path)],
             work, "03_normalize", cancelled), validated_signal=True)
         candidate = {"name": "03_normalize", "mode": "loudnorm_" + str(applied.get("normalization_type", "unknown")),
             "path": str(legacy_path), "input_path": str(prepared), "filters": legacy_filter,
@@ -527,7 +561,7 @@ def process_audio(source, work_directory, settings, ffmpeg, *, cancelled=None, s
         gain = settings["target_lufs"] - first["input_i"]
         if gain <= policy["guards"]["max_gain_db"] and first["input_tp"] + gain <= settings["max_true_peak_dbtp"] - policy["linear"]["predicted_peak_margin_db"]:
             notify("线性响度修正")
-            candidate = encode("05_linear", "volume=%.8fdB,%s" % (gain, timeline), "linear_gain",
+            candidate = encode("05_linear", _gain_filter(gain, prepared_info) + "," + timeline, "linear_gain",
                 {"compression_tier": None, "gain_db": gain, "predicted_true_peak_dbtp": first["input_tp"] + gain}, internal_tolerance)
             if candidate["accepted"]:
                 return finish(candidate)
@@ -547,7 +581,7 @@ def process_audio(source, work_directory, settings, ffmpeg, *, cancelled=None, s
             compressor = _compressor_filter(threshold, tier, policy)
             compressed_path = work / ("06_" + tier_name + "_analysis.wav")
             _run(ffmpeg, ["-i", str(prepared), "-af", compressor + "," + timeline, "-ar", str(rate),
-                "-ac", str(settings["channels"]), "-c:a", "pcm_f32le", str(compressed_path)],
+                "-ac", str(settings["channels"]), "-c:a", prepared_info["encoding"], str(compressed_path)],
                 work, "06_" + tier_name + "_compress", cancelled)
             compressed_info = _float_info(compressed_path, cancelled)
             if any(compressed_info[key] != prepared_info[key] for key in ("sample_rate", "channels", "frames")):

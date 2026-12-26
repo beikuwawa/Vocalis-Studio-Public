@@ -1,6 +1,6 @@
 #pragma once
 
-#include <QAudioFormat>
+#include "app/pcm_wave.h"
 #include <QFile>
 #include <QIODevice>
 #include <QTimer>
@@ -12,7 +12,7 @@ class QAudioSink;
 
 namespace vocalis::app {
 
-// The registered edit WAV is PCM16. Qt 6.7's media player has no decoded
+// Qt 6.7's media player has no decoded
 // buffer tap; feed these clips to Qt's audio output in small, gain-adjustable blocks.
 class TrackGainOutput final : public QIODevice {
   Q_OBJECT
@@ -42,6 +42,7 @@ class TrackGainOutput final : public QIODevice {
   QTimer clock_{this};
   std::unique_ptr<QAudioSink> sink_;
   QAudioFormat format_;
+  PcmWave wave_;
   QByteArray pcm_;
   quint64 request_ = 0;
   qint64 next_frame_ = 0;

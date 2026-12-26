@@ -4,12 +4,10 @@ All ranges are half-open sample-frame ranges on the *current* timeline.
 Edit state only references frames of the immutable original; rendering is an
 explicit operation which callers run outside the Qt event thread.
 """
-import array
 import copy
 import hashlib
 import io
 import os
-import sys
 import tempfile
 import threading
 import wave
@@ -17,7 +15,8 @@ from collections import OrderedDict
 from pathlib import Path
 
 from .storage import retry_on_transient_handle, utc_now, write_json
-from .audio_io import file_hash, read_bytes, cached_value, remember_written, file_token
+from .pcm_wav import pcm_samples, wav_structure
+from .audio_io import file_hash, read_bytes, cached_value, peek_value, remember_written, file_token
 
 _PEAK_CACHE = OrderedDict()   # content key (path, sha256, bins) -> peaks
 _PEAK_KEYS = OrderedDict()    # fast key (path, size, mtime_ns, bins) -> content key
@@ -25,32 +24,26 @@ _PEAK_LOCK = threading.Lock()
 _PEAK_LIMIT = 128
 
 
-def audio_info(path):
-    path = Path(path).resolve()
-    with wave.open(str(path), "rb") as wav:
-        info = {"path": str(path), "rate": wav.getframerate(), "channels": wav.getnchannels(),
-                "width": wav.getsampwidth(), "frames": wav.getnframes(), "compression": wav.getcomptype()}
-    if info["compression"] != "NONE" or info["width"] not in (1, 2, 3, 4) or info["frames"] < 1 or info["rate"] < 1:
+def _edit_info(path, raw=None):
+    info = peek_value(path, "source_info") if raw is None else None
+    if info is None:
+        info, (offset, size) = wav_structure(path, raw_bytes=raw)
+    if info.get("container") or info["encoding"].startswith("pcm_f"):
         raise ValueError("试听编辑需要可解码的非空 PCM WAV")
-    info["duration"] = info["frames"] / info["rate"]
-    return info
+    result = {"path": str(Path(path).resolve()), "rate": info["sample_rate"],
+              "channels": info["channels"], "width": info["sample_width"],
+              "frames": info["frames"], "compression": "NONE", "duration": info["duration"]}
+    if raw is not None:
+        result.update(pcm=raw[offset:offset + size], frame_count=info["frames"])
+    return result
+
+
+def audio_info(path):
+    return _edit_info(path)
 
 
 def read_pcm_wave(path):
-    def decode():
-        with wave.open(io.BytesIO(read_bytes(path)), "rb") as wav:
-            info = {"path": str(Path(path).resolve()), "rate": wav.getframerate(),
-                    "channels": wav.getnchannels(), "width": wav.getsampwidth(),
-                    "frames": wav.getnframes(), "compression": wav.getcomptype()}
-            if (info["compression"] != "NONE" or info["width"] not in (1, 2, 3, 4)
-                    or info["frames"] < 1 or info["rate"] < 1):
-                raise ValueError("试听编辑需要可解码的非空 PCM WAV")
-            pcm = wav.readframes(info["frames"])
-        if len(pcm) != info["frames"] * info["channels"] * info["width"]:
-            raise ValueError("WAV 数据被截断，未提交编辑")
-        info.update(pcm=pcm, frame_count=info["frames"], duration=info["frames"] / info["rate"])
-        return info
-    return cached_value(path, "pcm", decode)
+    return cached_value(path, "pcm", lambda: _edit_info(path, read_bytes(path)))
 
 
 def new_edit_state(path):
@@ -154,24 +147,8 @@ def restore_original(state):
 
 def _samples(pcm):
     data, width, channels = pcm["pcm"], pcm["width"], pcm["channels"]
-    if width == 2:
-        integers = array.array("h")
-        integers.frombytes(data)
-        if sys.byteorder != "little":
-            integers.byteswap()
-        scale = 32768.0
-    elif width == 4:
-        integers = array.array("i")
-        integers.frombytes(data)
-        if sys.byteorder != "little":
-            integers.byteswap()
-        scale = 2147483648.0
-    elif width == 1:
-        integers = [v - 128 for v in data]
-        scale = 128.0
-    else:
-        integers = [int.from_bytes(data[i:i+3], "little", signed=True) for i in range(0, len(data), 3)]
-        scale = 8388608.0
+    integers = [v - 128 for v in data] if width == 1 else pcm_samples(data, width)
+    scale = 1 << (width * 8 - 1)
     if channels == 1:
         return [value / scale for value in integers]
     return [sum(integers[i:i+channels]) / (channels * scale) for i in range(0, len(integers), channels)]

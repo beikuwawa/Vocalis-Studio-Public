@@ -1,9 +1,11 @@
 #include "app/service_client.h"
 #include "app/diagnostic.h"
+#include <algorithm>
 #include <iterator>
 
 #include <QCoreApplication>
 #include <QDateTime>
+#include <QDir>
 #include <QEventLoop>
 #include <QFileInfo>
 #include <QRegularExpression>
@@ -127,14 +129,19 @@ ServiceClient::ServiceClient(QString serviceCommand, QString workDir, I18nCatalo
   };
   filterWorkflow(tools_recent_, QStringLiteral("tools"));
   filterWorkflow(gsv_recent_, QStringLiteral("gsv"));
+  canvas_refresh_.setSingleShot(true);
+  connect(&canvas_refresh_, &QTimer::timeout, this, &ServiceClient::fetchCanvasOverview);
   // Metadata can trigger the new canvas request before projectOpened is emitted.
   // Only discard a previous project's state, including copies with identical IDs.
   connect(this, &ServiceClient::projectMetadataChanged, this,
-          [this, path = QString(), id = QString()]() mutable {
-    if (path == opened_path_ && id == openedProjectId()) return;
+          [this, path = QString(), id = QString(), language = QString()]() mutable {
+    if (path == opened_path_ && id == openedProjectId() && language == openedLanguage()) return;
     path = opened_path_;
     id = openedProjectId();
+    language = openedLanguage();
     ++canvas_overview_generation_;
+    refreshCanvasOverview();
+    if (recent_completion_view_ == "workspace-overview") restartRecentCompletion();
     canvas_preselections_.clear();
     if (canvas_overview_.isEmpty()) return;
     canvas_overview_ = {{QStringLiteral("available"), false},
@@ -343,7 +350,19 @@ void ServiceClient::start() {
         || env.op == "land.batch.changed" || env.op == "air.batch.changed"
         || env.op == "air.production_batch.changed"
         || env.op == "land.completion.changed" || env.op == "air.completion.changed") {
-      emit landEvent(QString::fromStdString(env.op), fromJsonValue(env.payload).toMap());
+      const auto op = QString::fromStdString(env.op);
+      const auto event = fromJsonValue(env.payload).toMap();
+      const auto state = event.value("state").toString();
+      const bool changed = (op.endsWith(".audio.changed") && state == "ready" && event.value("has_track").toBool())
+          || (op.endsWith(".export.done") && event.value("files").toInt() > 0)
+          || (op.endsWith(".completion.changed") && ((state == "ready" && event.contains("revision"))
+              || (state == "external_updated" && !event.value("updated_ids").toList().isEmpty())));
+      if (changed && op.startsWith(opened_category_ + QLatin1Char('.'))
+          && event.value("project_id").toString() == openedProjectId()
+          && QDir::cleanPath(event.value("project_path").toString()) == QDir::cleanPath(opened_path_)
+          && (event.value("language").toString().isEmpty() || event.value("language").toString() == openedLanguage()))
+        invalidateProduction();
+      emit landEvent(op, event);
       return;
     }
     // 工具枢纽：六个面板的作业状态统一转发（迁移 / 手动调整 / 工具包 / 裁剪 / 安装器）。
@@ -363,7 +382,7 @@ void ServiceClient::start() {
       if (values.value("generation").toString() != QString::number(canvas_overview_generation_) ||
           values.value("path").toString() != opened_path_) return;
       const auto initial = values.value("overview").toMap();
-      if (initial.value("project").toMap().value("id") != opened_config_.value("project_id")) return;
+      if (!canvas_busy_ || canvas_overview_.value("available").toBool() || !currentCanvasProject(initial)) return;
       canvas_overview_ = initial;
       mergeCanvasPreselections(canvas_overview_);
       emit canvasOverviewChanged();
@@ -438,8 +457,71 @@ void ServiceClient::applyCanvasPreselection(const QVariantMap& lane) {
   emit canvasOverviewChanged();
 }
 
+bool ServiceClient::currentCanvasProject(const QVariantMap& overview) const {
+  const auto project = overview.value("project").toMap();
+  return project.value("id").toString() == openedProjectId()
+      && project.value("language").toString() == openedLanguage();
+}
+
+// Preserve every editable/training field from the live view. Statistics are
+// absolute backend values, never deltas inferred from a job or a progress tick.
+QVariantMap ServiceClient::mergeProduction(const QVariantMap& update) const {
+  QVariantMap next = canvas_overview_;
+  const auto shared = update.value("shared").toMap();
+  next.insert("production", update.value("production"));
+  next.insert("shared", shared);
+  auto lanes = next.value("lanes").toList();
+  const auto bySpeaker = shared.value("production_by_speaker").toMap();
+  for (auto& entry : lanes) {
+    auto row = entry.toMap();
+    auto stations = row.value("stations").toMap();
+    for (const auto key : {"production", "audit", "build"}) stations.insert(key, shared.value(key));
+    row.insert("stations", stations);
+    row.insert("production", bySpeaker.value(row.value("id").toString(), shared.value("production")));
+    entry = row;
+  }
+  next.insert("lanes", lanes);
+  auto blockers = next.value("blockers").toList();
+  blockers.removeIf([](const QVariant& entry) {
+    const auto key = entry.toMap().value("key").toString();
+    return key == "lyrics" || key == "production" || key == "audit";
+  });
+  blockers.append(update.value("blockers").toList());
+  std::stable_partition(blockers.begin(), blockers.end(), [](const QVariant& item) {
+    return item.toMap().value("severity").toString() == "error";
+  });
+  next.insert("blockers", blockers);
+  return next;
+}
+
+void ServiceClient::setCanvasOverviewVisible(bool visible) {
+  if (visible == canvas_visible_) return;
+  canvas_visible_ = visible;
+  if (!visible) {
+    canvas_refresh_.stop();
+    return;
+  }
+  // The directory watcher was stopped while away. Catch up once on return.
+  canvas_dirty_ = true;
+  if (!canvas_busy_) canvas_refresh_.start(0);
+}
+
 void ServiceClient::refreshCanvasOverview() {
-  canvas_preselections_.clear();
+  canvas_full_ = true;
+  invalidateProduction();
+}
+
+void ServiceClient::invalidateProduction() {
+  canvas_dirty_ = true;
+  if (canvas_visible_ && !canvas_busy_ && !canvas_refresh_.isActive())
+    canvas_refresh_.start(canvas_full_ ? 0 : 160);
+}
+
+void ServiceClient::fetchCanvasOverview() {
+  if (!canvas_visible_ || !canvas_dirty_ || canvas_busy_) return;
+  const bool productionOnly = !canvas_full_ && canvas_overview_.value("available").toBool();
+  canvas_dirty_ = canvas_full_ = false;
+  if (!productionOnly) canvas_preselections_.clear();
   const QVariantMap unavailable{
       {QStringLiteral("available"), false},
       {QStringLiteral("lanes"), QVariantList()},
@@ -453,27 +535,35 @@ void ServiceClient::refreshCanvasOverview() {
     }
     return;
   }
+  canvas_busy_ = true;
   const quint64 generation = ++canvas_overview_generation_;
   QVariantMap payload;
   payload.insert(QStringLiteral("path"), path);
   // 训练入口只等本项目说话人和任务。成品汇总由同一次请求稍后补齐。
   payload.insert(QStringLiteral("generation"), QString::number(generation));
+  if (productionOnly) payload.insert(QStringLiteral("production_only"), true);
   payload.insert(QStringLiteral("initial"), !canvas_overview_.value("available").toBool());
   // 只读投影：失败/项目未打开都落成 available=false，不弹错误条、不重试
   packRequest(QStringLiteral("project.workspace.canvas"), payload,
-              [this, path, generation](bool ok, const QVariantMap& value,
-                                       const QString& code, const QVariantMap&) {
+              [this, path, generation, productionOnly](bool ok, const QVariantMap& value,
+                                                       const QString& code, const QVariantMap&) {
+                canvas_busy_ = false;
+                if (canvas_dirty_) invalidateProduction();
                 if (generation != canvas_overview_generation_ || path != opened_path_) return;
-                QVariantMap next = value;
-                if (!ok) {
+                if (canvas_dirty_ && productionOnly) return;
+                if (ok && value.value("available").toBool() && !currentCanvasProject(value)) return;
+                QVariantMap next = productionOnly ? mergeProduction(value) : value;
+                if (!ok && !productionOnly) {
                   next.clear();
                   next.insert(QStringLiteral("available"), false);
                   next.insert(QStringLiteral("lanes"), QVariantList());
                   next.insert(QStringLiteral("reason"), code);
                 }
                 // 旧查询可以补齐成品和审计数据，但不能把刚保存的训练版本回滚。
-                mergeCanvasPreselections(next);
-                canvas_preselections_.clear();
+                if (!productionOnly) {
+                  mergeCanvasPreselections(next);
+                  canvas_preselections_.clear();
+                }
                 if (canvas_overview_ == next) return;
                 canvas_overview_ = next;
                 emit canvasOverviewChanged();
@@ -566,7 +656,15 @@ void ServiceClient::pauseRecentCompletion(){
 void ServiceClient::restartRecentCompletion(){
   if(recent_completion_view_.isEmpty() || state_!=QLatin1String("ready"))return;
   const auto view=recent_completion_view_;const auto generation=++recent_completion_generation_;
-  auto targets=recent_model_.completionTargets(recent_completion_limit_,recent_completion_workflow_);
+  // The open project may be new, not in recents, or below the first 12 cards.
+  // Only watch its own directory here; the list keeps its existing row limit.
+  QVariantList targets;
+  if (view == "workspace-overview") {
+    if (!opened_path_.isEmpty() && !openedProjectId().isEmpty())
+      targets.append(QVariantMap{{"path", opened_path_}, {"project_id", openedProjectId()}});
+  } else {
+    targets = recent_model_.completionTargets(recent_completion_limit_, recent_completion_workflow_);
+  }
   if (!removing_recent_path_.isEmpty()) {
     targets.removeIf([this](const QVariant& row) {
       return row.toMap().value(QStringLiteral("path")).toString() == removing_recent_path_;
@@ -590,7 +688,10 @@ void ServiceClient::applyRecentCompletion(const QVariantMap& payload){
   const auto path = payload.value(QStringLiteral("path")).toString();
   recent_model_.setCompletion(path,payload.value(QStringLiteral("project_id")).toString(),payload);
   emit recentCompletionChanged();
-  if (path == opened_path_) emit openedCompletionChanged();
+  if (path == opened_path_ && payload.value("project_id").toString() == openedProjectId()) {
+    emit openedCompletionChanged();
+    if (payload.value("publications_changed").toBool()) invalidateProduction();
+  }
 }
 
 void ServiceClient::applyRecentFailure(const QString& code, const QVariantMap& params) {
@@ -1515,7 +1616,23 @@ void ServiceClient::flowRequest(const QString& op, const QVariantMap& payload, P
 void ServiceClient::landRequest(const QString& op, const QVariantMap& payload, PackReply cb) {
   // Slot operations use the same framed request transport; tools file work
   // does not imply a training session. Context ownership is checked in service.
-  trainRequest(op, payload, std::move(cb));
+  // Async import/generation and desk commits report readiness via audio.changed.
+  // The transactions below also have direct commits without such an event.
+  const bool edit = op.endsWith(".audio.edit");
+  if (!edit && !op.endsWith(".audio.silence") && !op.endsWith(".audio.undo")
+      && !op.endsWith(".allocation.apply") && !op.contains(".audio.sync_")) {
+    trainRequest(op, payload, std::move(cb));
+    return;
+  }
+  const auto language = payload.value("language", openedLanguage()).toString();
+  trainRequest(op, payload, [this, path = opened_path_, id = openedProjectId(), language, edit,
+                             cb = std::move(cb)](bool ok, const QVariantMap& result,
+                                                const QString& code, const QVariantMap& params) {
+    if (ok && path == opened_path_ && id == openedProjectId() && language == openedLanguage()
+        && (edit || result.value("committed").toBool() || !result.value("undone").toList().isEmpty()))
+      invalidateProduction();
+    if (cb) cb(ok, result, code, params);
+  });
 }
 
 void ServiceClient::toolsRequest(const QString& op, const QVariantMap& payload, PackReply cb) {

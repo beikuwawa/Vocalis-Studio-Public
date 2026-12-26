@@ -10,7 +10,6 @@ import re
 import shutil
 import stat
 import uuid
-import wave
 from fractions import Fraction
 from pathlib import Path
 
@@ -976,21 +975,18 @@ def intentional_silence_info(path, expected_duration=None):
     optional duration lets confirmed silence clips retain their edited length.
     """
     def read():
-        import io
-        with wave.open(io.BytesIO(read_bytes(path)), "rb") as audio:
-            rate, channels, width, frames = audio.getframerate(), audio.getnchannels(), audio.getsampwidth(), audio.getnframes()
-            if (audio.getcomptype() != "NONE" or width != 2 or channels not in (1, 2)
-                    or not 8000 <= rate <= 192000 or frames < 1):
-                raise ValueError("故意静音来源必须为完整非空 PCM16 WAV")
-            if expected_duration is not None:
-                duration = Fraction(str(expected_duration))
-                if duration <= 0 or Fraction(frames, rate) != duration:
-                    raise ValueError("故意静音来源时长必须严格为 %s 秒" % expected_duration)
-            decoded = audio.readframes(frames)
-            if len(decoded) != frames * channels * 2 or any(decoded):
-                raise ValueError("故意静音来源必须完整解码且所有采样严格为零")
-        return {"sample_rate": rate, "channels": channels, "sample_width": 2, "frames": frames,
-            "encoding": "pcm_s16le", "duration": frames / rate, "signal_status": "intentional_silence"}
+        from .pcm_wav import read_pcm
+        info, decoded = read_pcm(path)
+        rate = info["sample_rate"]
+        if info["channels"] not in (1, 2) or not 8000 <= rate <= 192000:
+            raise ValueError("故意静音来源必须为完整非空整数 PCM WAV")
+        if expected_duration is not None:
+            duration = Fraction(str(expected_duration))
+            if duration <= 0 or Fraction(info["frames"], rate) != duration:
+                raise ValueError("故意静音来源时长必须严格为 %s 秒" % expected_duration)
+        if any(decoded):
+            raise ValueError("故意静音来源必须完整解码且所有采样严格为零")
+        return dict(info, signal_status="intentional_silence")
     return cached_value(path, "intentional_silence:%s" % expected_duration, read)
 
 
@@ -1002,8 +998,9 @@ def _source_info(path, kind, copy_origin=None, cancelled=None):
         if not copy_origin.get("land_locked_source"):
             raise ValueError("复制静音来源缺少原音轨的显式锁定证明")
         return intentional_silence_info(path)
-    from .audio_processing import pcm16_info
-    result = pcm16_info(path, cancelled=(lambda: _check_cancelled(cancelled)) if cancelled else None)
+    from .audio_processing import pcm_info, source_info
+    inspect = source_info if kind == "external" else pcm_info
+    result = inspect(path, cancelled=(lambda: _check_cancelled(cancelled)) if cancelled else None)
     if not 8000 <= result["sample_rate"] <= 192000 or result["channels"] not in (1, 2):
         raise ValueError("导入音频采样率或声道不支持")
     return result

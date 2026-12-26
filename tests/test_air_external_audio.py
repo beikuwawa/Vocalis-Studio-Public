@@ -7,7 +7,7 @@ from unittest.mock import patch
 
 from voicepack_backend import air_voicepack as air, audio_tracks as tracks, land_audio
 from voicepack_backend.audio_preparation import prepare_audio_items
-from voicepack_backend.audio_processing import DEFAULT_PROCESSING
+from voicepack_backend.export_settings import ExportSettingsStore
 from voicepack_backend.project_paths import project_record, speaker_path
 from voicepack_backend.storage import file_hash, read_json, write_json
 from voicepack_backend.tool_paths import get_tool_paths
@@ -29,7 +29,7 @@ class AirExternalAudioTests(unittest.TestCase):
         self.source = wav_fixture(self.root / "用户原音频 中文.wav", rate=16000, seconds=3.2)
         self.silent = wav_fixture(self.root / "用户明确静音.wav", rate=16000, seconds=.1, silence=True)
         self.original_sha = file_hash(self.source)
-        self.settings = dict(DEFAULT_PROCESSING)
+        self.settings, _ = ExportSettingsStore(self.project).load()
         self.ffmpeg = get_tool_paths().export_ffmpeg
 
     def register(self, source=None, kind="external", **kwargs):

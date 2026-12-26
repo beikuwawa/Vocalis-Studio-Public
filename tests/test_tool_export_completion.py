@@ -74,6 +74,35 @@ class ToolExportCompletionTests(unittest.TestCase):
         self.monitor.set_context(self.root, self.settings, rows or self.rows, self.config)
         return self.wait_for(lambda value: not value['checking'])
 
+    def test_refresh_preserves_debounce_and_directory_burst_reports_checking_once(self):
+        for path in self.paths.values():
+            path.parent.mkdir(parents=True, exist_ok=True)
+        self.start()
+        folder = next(iter(self.paths.values())).parent
+        self.monitor.directory_watcher.directoryChanged.emit(str(folder))
+        with self.subTest(step='first directory change'):
+            self.assertEqual(self.monitor.timer.interval(), 25)
+        self.wait_for(lambda value: not value['checking'])
+        self.monitor.refresh()
+        self.wait_for(lambda value: not value['checking'])
+
+        self.events.clear()
+        for path in self.paths.values():
+            pcm(path)
+            # Deliver a reproducible burst before yielding to Qt's timer and native watcher.
+            for _ in range(10):
+                self.monitor.directory_watcher.directoryChanged.emit(str(path.parent))
+        with self.subTest(step='directory change after refresh'):
+            self.assertEqual(self.monitor.timer.interval(), 25)
+        with self.subTest(step='burst'):
+            self.assertEqual([value['checking'] for value in self.events], [True])
+        self.assertTrue(self.monitor.timer.isActive())
+        self.wait_for(lambda value: not value['checking'] and set(value['completed']) == set(self.paths))
+        identity, path = next(iter(self.paths.items()))
+        path.unlink()
+        self.wait_for(lambda value: not value['checking'] and identity in value['incomplete']
+                      and set(value['completed']) == set(self.paths) - {identity})
+
     def test_external_file_counts_delete_rename_and_same_path_corruption_retreat(self):
         identity, path = next(iter(self.paths.items()))
         pcm(path)
@@ -95,7 +124,7 @@ class ToolExportCompletionTests(unittest.TestCase):
         state = self.start()
         self.assertFalse(state['completed'])
         self.assertFalse(self.monitor.timer.isActive())
-        self.assertTrue(self.monitor.watcher.directories())
+        self.assertTrue(self.monitor.directory_watcher.directories())
         pcm(path)
         state = self.wait_for(lambda value: not value['checking'] and identity in value['completed'])
         self.assertEqual(state['completed'][identity]['path'], str(path))
@@ -144,7 +173,42 @@ class ToolExportCompletionTests(unittest.TestCase):
         self.monitor.stop()
         QTest.qWait(300)
         self.assertEqual(len(self.events), count)
-        self.assertFalse(self.monitor.watcher.files() or self.monitor.watcher.directories())
+        self.assertFalse(self.monitor.file_watcher.files())
+        self.assertFalse(self.monitor.directory_watcher.directories())
+
+    def test_stop_retires_watchers_before_rebinding_same_paths(self):
+        identity, path = next(iter(self.paths.items()))
+        pcm(path)
+        self.start()
+        files, dirs = self.monitor.file_watcher, self.monitor.directory_watcher
+        self.assertIn(str(path), files.files())
+        self.assertIn(str(path.parent), dirs.directories())
+        self.assertFalse(files.directories() or dirs.files())
+        path.write_bytes(b'in flight')
+        self.monitor.stop()
+        self.assertTrue(files.signalsBlocked() and dirs.signalsBlocked())
+        self.assertFalse(self.monitor.file_watcher.files())
+        self.assertFalse(self.monitor.directory_watcher.directories())
+        pcm(path)
+        state = self.start()
+        self.assertIn(identity, state['completed'])
+        path.write_bytes(b'not a WAV')
+        self.wait_for(lambda v: not v['checking'] and identity in v['incomplete'])
+
+    def test_incremental_watches_preserve_other_slots_and_full_refresh_retires(self):
+        first, second = (str(pcm(path)) for path in self.paths.values())
+        update = self.monitor._update_watches
+        directory = {str(Path(first).parent)}
+        self.assertEqual(update(directory, {first}, False), ([], True))
+        old = self.monitor.file_watcher
+        self.assertEqual(update(directory, {second}, True), ([], True))
+        self.assertIs(old, self.monitor.file_watcher)
+        self.assertEqual(set(old.files()), {first, second})
+        self.assertEqual(update(directory, {second}, False), ([], True))
+        self.assertIsNot(old, self.monitor.file_watcher)
+        self.assertTrue(old.signalsBlocked())
+        self.assertEqual(self.monitor.file_watcher.files(), [second])
+        self.assertEqual(update(directory, {second}, False), ([], False))
 
     def test_same_filename_other_group_is_not_a_completed_slot(self):
         identity, path = next(iter(self.paths.items()))
@@ -199,6 +263,8 @@ class ToolExportCompletionTests(unittest.TestCase):
                 return value
             def seek(self, *args):
                 return self.handle.seek(*args)
+            def tell(self):
+                return self.handle.tell()
             def fileno(self):
                 return self.handle.fileno()
         with patch.object(Path, 'open', lambda value, *args, **kwargs: Reader(original(value, *args, **kwargs))):

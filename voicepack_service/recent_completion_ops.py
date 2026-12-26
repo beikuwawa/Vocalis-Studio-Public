@@ -56,6 +56,7 @@ class RecentCompletionOps(QObject):
         self._send = None
         self._view, self._generation, self._token = "", 0, 0
         self._entries, self._loads, self._monitors, self._latest = {}, {}, {}, {}
+        self._publications = {}
 
     def bind_events(self, sender):
         self._send = sender
@@ -128,12 +129,13 @@ class RecentCompletionOps(QObject):
             monitor.stop()
             monitor.deleteLater()
         self._latest.pop(key, None)
+        self._publications.pop(key, None)
 
-    def _emit(self, row, **values):
+    def _emit(self, row, *, publications_changed=False, **values):
         self._latest[(Path(row["path"]), row["project_id"])] = values
         if self._send is not None:
             self._send("project.completion.changed", {"view_id": self._view,
-                "generation": self._generation, **row, **values})
+                "generation": self._generation, "publications_changed": publications_changed, **row, **values})
 
     def _loaded(self, identifier, token, result, error):
         entry = self._loads.pop(identifier, None)
@@ -162,11 +164,19 @@ class RecentCompletionOps(QObject):
                        incomplete_count=None, unknown_count=None, errors={"context": str(exc)})
 
     def _changed(self, token, row, snapshot):
-        if token != self._token or self._entries.get((Path(row["path"]), row["project_id"])) is not row:
+        key = (Path(row["path"]), row["project_id"])
+        if token != self._token or self._entries.get(key) is not row:
             return
         unknown, errors = snapshot.get("unknown", {}), snapshot.get("errors", {})
         checking = bool(snapshot.get("checking"))
-        self._emit(row, state="checking" if checking else "unknown" if unknown or errors else "ready",
+        completed = snapshot.get("completed", {})
+        changed = False
+        if not checking:
+            # Only settled monitor data. A replacement can leave the count unchanged.
+            previous = self._publications.get(key)
+            changed = previous is not None and previous != completed
+            self._publications[key] = completed
+        self._emit(row, publications_changed=changed, state="checking" if checking else "unknown" if unknown or errors else "ready",
             checking=checking, total=snapshot.get("total"),
-            completed_count=len(snapshot.get("completed", {})),
+            completed_count=len(completed),
             incomplete_count=len(snapshot.get("incomplete", {})), unknown_count=len(unknown), errors=dict(errors))

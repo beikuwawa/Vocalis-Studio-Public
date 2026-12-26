@@ -26,7 +26,7 @@ def _formal_added_after_legacy_track(item, track, observed):
         return False
 
 
-def production_audio_status(item, track, receipt, observed, *, tools=False):
+def production_audio_status(item, track, receipt, observed, *, tools=False, verify_receipt=False):
     item = item or {}
     local = bool(track and Path(track["audio_path"]).is_file())
     gain = (track or {}).get("gain_db", 0)
@@ -42,7 +42,7 @@ def production_audio_status(item, track, receipt, observed, *, tools=False):
         and Path(receipt.get("audio_path") or "") == Path(observed["path"]))
     # A current publication or later formal placement becomes the directory
     # preview; keep the actual local track for fallback if the file is removed.
-    if tools and delivered:
+    if delivered and (tools or verify_receipt):
         stamp = receipt.get("published_fingerprint")
         if not stamp or tuple(stamp) != tuple(observed["fingerprint"]):
             # A legacy receipt or new filesystem identity needs a content check.
@@ -59,8 +59,8 @@ def production_audio_status(item, track, receipt, observed, *, tools=False):
                      and tuple(proof.get("fingerprint", ())) == tuple(observed["fingerprint"])
                      and proof.get("source_sha256") == track.get("export_sha256"))
     directory = bool(observed and (not local or delivered or
-        (not tools and gain == receipt_gain == 0 and
-         (unedited_adoption or _formal_added_after_legacy_track(item, track, observed)))))
+        (not tools and gain == receipt_gain == 0 and (not verify_receipt or not receipt)
+         and (unedited_adoption or _formal_added_after_legacy_track(item, track, observed)))))
     return ({
         "audio_status": "exported" if directory else "not_exported" if local else "not_generated",
         "has_previous_formal": bool(observed and not directory),
@@ -115,7 +115,7 @@ def production_audio_states(project, context, item_ids, observations, cancelled)
                 receipt = receipts.get(identity)
         observed = observations.get(key)
         state, directory, delivered = production_audio_status(item, track, receipt, observed,
-            tools=context.get("config", {}).get("workflow") == "tools")
+            tools=context.get("config", {}).get("workflow") == "tools", verify_receipt=True)
         # These identities come from the same track/publication decision as the badge.
         # Only the visible range will request peaks for the selected source.
         source = {}

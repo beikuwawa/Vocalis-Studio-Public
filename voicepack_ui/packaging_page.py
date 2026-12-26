@@ -30,7 +30,7 @@ _MESSAGES = {
     'linked_entry': '目标是链接或重解析点；未跟随读取。',
     'not_regular': '目标不是普通文件。',
     'directory_changed': '文件或目录在核对期间改变，请重新核对。',
-    'pcm16_required': '当前音轨与分配入口需要单声道或双声道的 8～192kHz PCM16 WAV。',
+    'pcm16_required': '当前音轨与分配入口需要单声道或双声道的 8～192kHz 整数 PCM16 / PCM24 / PCM32 WAV。',
     'missing_file': '准确目标路径缺少成品文件。',
     'empty_file': '准确目标路径中的文件为空。',
 }

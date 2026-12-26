@@ -262,7 +262,7 @@ def resolve_project_path(root, value, *, expected_sha256=None, _context=None):
     original_absolute = path
     proof = _context.proof if _context is not None else relocation_proof(root)
     mapped = None
-    config_path = project_descriptor_path(root)
+    config_path = _context.config_path if _context is not None else project_descriptor_path(root)
     config = (_context.config if _context is not None else
               json.loads(config_path.read_text(encoding="utf-8-sig")) if config_path.is_file() else {})
     # New layout snapshots can contain absolute runtime paths. A descriptor's
@@ -397,15 +397,22 @@ def preparation_record_view(root, record, *, _context=None):
 
 
 def track_record_view(root, record, *, _context=None):
+    # Base, edit, clip and delivery fields often refer to the same WAV.
+    paths = {}
+
+    def resolved(raw):
+        if raw not in paths:
+            paths[raw] = str(resolve_project_path(root, raw, _context=_context))
+        return paths[raw]
+
     value = copy.deepcopy(record)
     for field in ("audio_path", "base_audio_path", "source_path", "raw_source_path", "original_path", "edit_manifest",
                   "delivery_path", "gain_source_path"):
         if value.get(field):
-            value[field] = str(resolve_project_path(root, value[field], _context=_context))
-    value["project_path"] = str(Path(root).resolve())
+            value[field] = resolved(value[field])
+    value["project_path"] = str(_context.root if _context is not None else Path(root).resolve())
     if isinstance(value.get("edit_state"), dict) and value["edit_state"].get("original_path"):
-        value["edit_state"]["original_path"] = str(
-            resolve_project_path(root, value["edit_state"]["original_path"], _context=_context))
+        value["edit_state"]["original_path"] = resolved(value["edit_state"]["original_path"])
     # source_item and manual_confirmation are immutable evidence, not address
     # objects. Do not rewrite their original EDL or recompute scope_hash.
     return value

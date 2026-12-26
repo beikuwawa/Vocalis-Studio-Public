@@ -69,8 +69,8 @@ def _header(path, stage_info=False):
     fmod._plain_directory_chain(path)
     fmod._regular(path)
     result = product_context.wav_header(path, details=True)
-    if (result["codec"], result["channels"], result["bits"]) != (1, 1, 16):
-        _fail("RWR 人声必须是 16 位单声道 PCM WAV：{}。".format(path))
+    if result["codec"] != 1 or result["channels"] != 1 or result["bits"] not in (16, 24, 32):
+        _fail("RWR 人声必须是 16、24 或 32 位单声道整数 PCM WAV：{}。".format(path))
     facts = {"frames": result["frames"], "sample_rate": result["sample_rate"],
              "seconds": result["frames"] / result["sample_rate"]}
     return (facts, result["fingerprint"]) if stage_info else facts

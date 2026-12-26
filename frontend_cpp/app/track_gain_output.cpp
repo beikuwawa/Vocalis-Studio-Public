@@ -4,8 +4,6 @@
 #include <QAudioSink>
 #include <QDateTime>
 #include <QMediaDevices>
-#include <QWaveDecoder>
-#include <QtEndian>
 #include <algorithm>
 #include <cmath>
 #include <cstdio>
@@ -25,21 +23,19 @@ void TrackGainOutput::playClip(quint64 request, const QString& path, int startMs
   request_ = request;
   file_.setFileName(path);
   if (!file_.open(QIODevice::ReadOnly)) return fail(file_.errorString());
-  QWaveDecoder wav(&file_);
-  if (!wav.open(QIODevice::ReadOnly) || wav.audioFormat().sampleFormat() != QAudioFormat::Int16
-      || !wav.audioFormat().isValid() || wav.size() <= 0 || wav.size() > file_.size() - file_.pos())
-    return fail(tr("The current track could not be read as a PCM16 WAV."));
-  format_ = wav.audioFormat();
-  const qint64 frames = wav.size() / format_.bytesPerFrame();
+  wave_ = {};
+  if (wave_.open(file_) != PcmWave::Integer)
+    return fail(tr("当前音轨需要完整的整数 PCM16／24／32 WAV。"));
+  format_ = wave_.output;
+  const qint64 frames = wave_.size / wave_.stride();
   end_frame_ = endMs < 0 ? frames : std::min(frames, qint64(endMs) * format_.sampleRate() / 1000);
   next_frame_ = first_frame_ = std::min(end_frame_, qint64(startMs) * format_.sampleRate() / 1000);
-  if (!file_.seek(file_.pos() + first_frame_ * format_.bytesPerFrame())) return fail(file_.errorString());
+  if (!file_.seek(file_.pos() + first_frame_ * wave_.stride())) return fail(file_.errorString());
   if (next_frame_ == end_frame_) {
     stopClip();
     emit transport(request, startMs, false, {});
     return;
   }
-  format_.setSampleFormat(QAudioFormat::Float);
   setGain(db);
   startOutput();
 }
@@ -106,7 +102,7 @@ qint64 TrackGainOutput::readData(char* output, qint64 bytes) {
   const auto frames = std::min(end_frame_ - next_frame_, bytes / format_.bytesPerFrame());
   if (frames <= 0) return 0;
   const auto samples = frames * format_.channelCount();
-  pcm_.resize(samples * qsizetype(sizeof(qint16)));
+  pcm_.resize(samples * wave_.width);
   const double db = gain_db_.load(std::memory_order_relaxed);
   if (file_.read(pcm_.data(), pcm_.size()) != pcm_.size()) {
     setErrorString(file_.errorString());
@@ -114,18 +110,16 @@ qint64 TrackGainOutput::readData(char* output, qint64 bytes) {
     return -1;
   }
   auto* out = reinterpret_cast<float*>(output);
-  const auto* source = reinterpret_cast<const qint16*>(pcm_.constData());
-  const float scale = float(std::pow(10.0, db / 20.0));
-  for (qsizetype i = 0; i < samples; ++i)
-    out[i] = float(qFromLittleEndian(source[i])) * (scale / 32768.0f);
+  wave_.preview(pcm_.constData(), samples, out, std::pow(10.0, db / 20.0));
   if (trace_gain_) {
-    const auto peak = std::max_element(source, source + samples, [](qint16 a, qint16 b) {
-      return std::abs(int(a)) < std::abs(int(b));
+    const auto peak = std::max_element(out, out + samples, [](float a, float b) {
+      return std::abs(a) < std::abs(b);
     });
     if (*peak) {
+      const double input = wave_.sample(pcm_.constData() + (peak - out) * wave_.width);
       std::fprintf(stderr, "[playback] event=gain_samples epoch_ms=%lld request=%llu frame=%lld db=%.1f input_peak=%.8f output_peak=%.8f source=%s\n",
-          QDateTime::currentMSecsSinceEpoch(), request_, next_frame_, db, std::abs(int(*peak)) / 32768.0,
-          double(std::abs(out[peak - source])), file_.fileName().toUtf8().constData());
+          QDateTime::currentMSecsSinceEpoch(), request_, next_frame_, db, std::abs(input),
+          double(std::abs(*peak)), file_.fileName().toUtf8().constData());
       std::fflush(stderr);
       trace_gain_ = false;
     }

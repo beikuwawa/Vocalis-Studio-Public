@@ -68,9 +68,10 @@ class AirWorkspaceTests(unittest.TestCase):
     def setUp(self):
         from tests.device_fixtures import install_fake_device_inventory
         install_fake_device_inventory(self)
-        self.xlsx = Path("D:/牢贝 空战 ver1.4.xlsx")
+        self.xlsx = Path(os.environ.get("VOCALIS_TEST_AIR_XLSX") or
+                         Path(__file__).with_name("fixtures") / "air-65.xlsx")
         if not self.xlsx.is_file():
-            self.skipTest("真实空战表不在当前机器；不虚构65项验收")
+            self.skipTest("请用 VOCALIS_TEST_AIR_XLSX 提供 65 项测试工作簿")
         temporary = tempfile.TemporaryDirectory(prefix="air ui 中文 space ")
         self.addCleanup(temporary.cleanup)
         self.root = Path(temporary.name)
@@ -126,6 +127,11 @@ class AirWorkspaceTests(unittest.TestCase):
             widget.shutdown()
             widget.io_pool.waitForDone(5000) if isinstance(widget, AirVoicepackWorkspace) else None
             widget.close()
+            if isinstance(widget, AirVoicepackWorkspace):
+                # shutdown cancels these reads, but they run outside io_pool.
+                # Release the project's files before TemporaryDirectory cleanup.
+                binding = widget.completion_binding
+                self.wait(lambda: not binding._jobs and not binding.monitor._jobs)
         self.manager.shutdown()
         self.app.processEvents()
 
@@ -175,7 +181,7 @@ class AirWorkspaceTests(unittest.TestCase):
         current = adopted['languages']['zh']['items'][trigger]
         item = ui._audio_item(current)
         from tests.audio_track_fixtures import track_record_fixture
-        from voicepack_backend.audio_tracks import get_track
+        from voicepack_backend.audio_tracks import _write_index, get_track
         base = self.project / 'speakers' / speaker / 'audio/tracks/geometry-track/base.wav'
         base.parent.mkdir(parents=True, exist_ok=True)
         base.write_bytes(path.read_bytes())
@@ -184,8 +190,10 @@ class AirWorkspaceTests(unittest.TestCase):
         ready.update(project_id=self.project_id, project_path=str(self.project),
             settings=ui.export_settings_panel.values())
         key = item_export_key(item)
-        write_json(self.project / 'audio_tracks.json', dict(schema_version=1, revision=1,
-            records={key: ready}, bases={'geometry-track': copy.deepcopy(ready)}))
+        _write_index(self.project, dict(schema_version=1, revision=1,
+            records={key: ready}, bases={'geometry-track': copy.deepcopy(ready)}),
+            changed={'records': [key], 'bases': ['geometry-track']})
+        self.assertEqual(get_track(self.project, item)['base_id'], ready['base_id'])
         state = self.project / 'speakers' / speaker / 'tasks' / task / 'state.json'
         write_json(state, dict(task_id=task, request=request, result_data=result))
         ui._prepared_record = lambda entry: get_track(self.project, entry)
@@ -654,7 +662,7 @@ class AirWorkspaceTests(unittest.TestCase):
         from voicepack_ui.audio_workspace import V5AudioDraftStore
         draft = V5AudioDraftStore(self.project, self.project_id, self.speakers[0])
         settings, revision = draft.load('all_zh')
-        settings['profiles']['v5turbo'].update(ref_audio_path='D:/fixtures/reference.wav',
+        settings['profiles']['v5turbo'].update(ref_audio_path=str(self.root / 'reference.wav'),
             prompt_text='仅保存台词，不生成音频', prompt_lang='all_zh', text_lang='all_zh')
         draft.save(settings, revision)
         import_air_mapping(self.project, read_air_mapping(self.xlsx, language='jp'), language='jp')
@@ -688,7 +696,7 @@ class AirWorkspaceTests(unittest.TestCase):
         from tests.device_fixtures import FakeInventoryCoordinator
         draft = V5AudioDraftStore(self.project, self.project_id, self.speakers[0])
         settings, revision = draft.load('all_zh')
-        settings['profiles']['v5turbo'].update(ref_audio_path='D:/fixtures/reference.wav',
+        settings['profiles']['v5turbo'].update(ref_audio_path=str(self.root / 'reference.wav'),
             prompt_text='原参考文本', prompt_lang='all_zh', text_lang='all_zh')
         draft.save(settings, revision)
         with patch.object(self.device_coordinator, 'request', side_effect=lambda version, manager=None, force=False:

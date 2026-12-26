@@ -241,8 +241,10 @@ def verify_capabilities(root):
     if missing:
         raise FFmpegDeploymentError("缺少导出滤镜：" + ", ".join(missing))
     encoders = _run(ffmpeg, ["-hide_banner", "-encoders"])
-    if not re.search(r"\bpcm_s16le\b", encoders):
-        raise FFmpegDeploymentError("缺少 WAV PCM16 编码器")
+    from .pcm_wav import WIDTHS
+    missing = [name for name in WIDTHS if not re.search(r"\b" + name + r"\b", encoders)]
+    if missing:
+        raise FFmpegDeploymentError("缺少 WAV 编码器：" + ", ".join(missing))
     loudnorm = _run(ffmpeg, ["-hide_banner", "-h", "filter=loudnorm"])
     lra = re.search(r"^\s+LRA\s+.*?\(from ([\d.]+) to ([\d.]+)\)", loudnorm, re.MULTILINE)
     if not lra:
@@ -250,7 +252,7 @@ def verify_capabilities(root):
     return {"ffmpeg_version": version.splitlines()[0], "ffprobe_version": probe_version.splitlines()[0],
             "configuration": next((line for line in version.splitlines() if line.startswith("configuration:")), ""),
             "filters": ["loudnorm", "ebur128", "aresample", "aformat", "astats"],
-            "encoder": "pcm_s16le", "lra_range": [float(lra.group(1)), float(lra.group(2))],
+            "encoder": "pcm_s16le", "encoders": list(WIDTHS), "lra_range": [float(lra.group(1)), float(lra.group(2))],
             "loudnorm_help": loudnorm, "verified_at": utc_now()}
 
 

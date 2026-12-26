@@ -8,8 +8,8 @@ from pathlib import Path
 import struct
 import subprocess
 import uuid
-import wave
 
+from .pcm_wav import WIDTHS, wav_structure
 from .audio_export import _publication_lock
 from .project_access import project_write_scope
 from .project_paths import project_record, read_project_descriptor, project_identity
@@ -77,19 +77,27 @@ def resolve_material(project, material_id):
 def probe(path):
     """Count decoded frames once for compressed media, including codec padding."""
     try:
-        with wave.open(str(path), "rb") as reader:
-            return reader.getframerate(), reader.getnchannels(), reader.getnframes()
-    except (wave.Error, EOFError):
-        pass
+        info, _ = wav_structure(path)
+    except ValueError as exc:
+        header_error = exc
+    else:
+        return info["sample_rate"], info["channels"], info["frames"], info["encoding"]
     cmd = [str(get_tool_paths().export_ffprobe), "-v", "error", "-protocol_whitelist", "file,pipe",
-           "-i", str(path), "-select_streams", "a:0", "-show_entries", "stream=channels,sample_rate",
+           "-i", str(path), "-select_streams", "a:0", "-show_entries", "stream=channels,sample_rate,codec_name:format=format_name",
            "-of", "json"]
     opts = {"creationflags": getattr(subprocess, "CREATE_NO_WINDOW", 0), "stdin": subprocess.DEVNULL}
     data = subprocess.run(cmd, capture_output=True, **opts)
-    streams = json.loads(data.stdout or b"{}").get("streams")
+    metadata = json.loads(data.stdout or b"{}")
+    streams = metadata.get("streams")
     if data.returncode or not streams:
         raise ValueError("无法读取本地音频：" + str(path))
     info = streams[0]
+    # FFprobe may recover a few frames of a truncated PCM file. Keep the RIFF
+    # error for these sources, while allowing other containers and WAV codecs.
+    codec = info["codec_name"]
+    if (metadata.get("format", {}).get("format_name") == "wav"
+            and (codec in WIDTHS or codec in ("pcm_f32le", "pcm_f64le", "pcm_u8"))):
+        raise header_error
     # Packet durations can include encoder delay. The decoder's frame counts
     # match atrim=start_sample and the editor's native PCM coordinate system.
     cmd[-3:] = ["frame=nb_samples", "-of", "default=noprint_wrappers=1:nokey=1"]
@@ -97,7 +105,7 @@ def probe(path):
         frames = sum(int(line) for line in proc.stdout if line.strip().isdigit())
         if proc.wait() or frames < 1:
             raise ValueError("无法确定素材的实际采样帧数：" + str(path))
-    return int(info["sample_rate"]), int(info["channels"]), frames
+    return int(info["sample_rate"]), int(info["channels"]), frames, info["codec_name"]
 
 
 def new_record(project, path, *, source=None, name=None, gain_db=0, spec=None):
@@ -105,12 +113,12 @@ def new_record(project, path, *, source=None, name=None, gain_db=0, spec=None):
         raise ValueError("请选择可读取的本地音频文件")
     path = path.resolve()
     version = fingerprint(path)
-    rate, channels, frames = spec or probe(path)
+    rate, channels, frames, encoding = spec or probe(path)
     if min(rate, channels, frames) < 1 or fingerprint(path) != version:
         raise ValueError("素材为空或在读取期间发生改变")
     return {"id": uuid.uuid4().hex, "name": name or path.name, "path": internal_reference(project, path),
             "file_version": version, "source": source or {}, "gain_db": float(gain_db),
-            "sample_rate": rate, "frames": frames, "channels": channels, "operations": [],
+            "sample_rate": rate, "frames": frames, "encoding": encoding, "channels": channels, "operations": [],
             "editor_state": {}, "speech_state": {}}
 
 
@@ -159,29 +167,44 @@ def _render_filter(left, right, fades, gain_db):
     return ",".join(filters)
 
 
-def render_material(material, destination, *, selection=None, cancelled=None):
-    """Write sample-accurate PCM16 from one decoder, keeping the source untouched."""
+def render_encoding(material):
+    encoding = material.get("encoding")
+    if not encoding:  # Older desk records predate the encoding field.
+        try:
+            encoding = wav_structure(material["path"])[0]["encoding"]
+        except ValueError:
+            return "pcm_s16le"
+    if encoding in ("pcm_f32le", "pcm_f64le"):
+        return "pcm_s32le"
+    return encoding if encoding in WIDTHS else "pcm_s16le"
+
+
+def render_material(material, destination, *, selection=None, cancelled=None, encoding=None):
+    """Keep integer depth for stash and track transfer. ASR retains its own input format."""
     path = verify_material(material)
     left, right, fades = timeline(material["frames"], material["operations"])
     if selection is not None:
         start, end = _interval(*selection, right - left)
         left, right = left + start, left + end
     channels, rate = material["channels"], material["sample_rate"]
-    block = channels * 2
+    encoding = encoding or render_encoding(material)
+    width = WIDTHS[encoding]
+    block = channels * width
     size = (right - left) * block
-    if size > 0xffffffff - 36:
+    padded = size + (size & 1)
+    if padded > 0xffffffff - 36:
         raise ValueError("所选范围超过标准 WAV 文件的容量")
     graph = _render_filter(left, right, fades, material.get("gain_db", 0)).encode("ascii")
     cmd = [str(get_tool_paths().export_ffmpeg), "-nostdin", "-v", "error", "-protocol_whitelist", "file,pipe",
-           "-i", str(path), "-map", "0:a:0", "-/filter:a", "pipe:0", "-c:a", "pcm_s16le", "-f", "s16le", "pipe:1"]
+           "-i", str(path), "-map", "0:a:0", "-/filter:a", "pipe:0", "-c:a", encoding, "-f", encoding.removeprefix("pcm_"), "pipe:1"]
     destination = Path(destination)
     output = destination.open("xb")
     try:
         with output:
             # The exact frame count is known before rendering. FFmpeg writes the samples
             # straight to this handle; Python neither imports a DSP library nor copies PCM.
-            output.write(struct.pack("<4sI4s4sIHHIIHH4sI", b"RIFF", size + 36, b"WAVE", b"fmt ", 16,
-                                     1, channels, rate, rate * block, block, 16, b"data", size))
+            output.write(struct.pack("<4sI4s4sIHHIIHH4sI", b"RIFF", padded + 36, b"WAVE", b"fmt ", 16,
+                                     1, channels, rate, rate * block, block, width * 8, b"data", size))
             output.flush()
             with subprocess.Popen(cmd, stdin=subprocess.PIPE, stdout=output, stderr=subprocess.PIPE,
                                   creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0)) as proc:
@@ -202,6 +225,8 @@ def render_material(material, destination, *, selection=None, cancelled=None):
                         proc.communicate()
             if output.seek(0, os.SEEK_END) != 44 + size:
                 raise ValueError("无法完整解码所选采样范围：" + str(path))
+            if size & 1:
+                output.write(b"\0")
         verify_material(material)
     except BaseException:
         destination.unlink(missing_ok=True)

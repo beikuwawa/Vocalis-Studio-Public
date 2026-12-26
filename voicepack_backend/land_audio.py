@@ -14,11 +14,10 @@ import math
 import os
 import shutil
 import uuid
-import wave
 from pathlib import Path
 
 from .audio_export import AudioExportCancelled, _manual_item_scope, item_export_key
-from .audio_processing import component_identity, pcm16_info, processing_settings, settings_hash, ProcessingCancelled
+from .audio_processing import component_identity, pcm_info, processing_settings, settings_hash, ProcessingCancelled
 from .project_access import project_writer
 from .project_paths import processing_path
 from .project_relocation import resolve_project_path
@@ -150,15 +149,14 @@ def adopt_completed_export(project, row, completed, settings, config, *, speaker
     from .tool_paths import get_tool_paths
     _cancel(cancelled)
     store, authority, source, settings, config = _completed_route(project, row, completed, settings, config)
+    from .pcm_wav import pcm_header
     try:
-        with wave.open(str(source), "rb") as audio:
-            supported = (audio.getcomptype() == "NONE" and audio.getsampwidth() == 2
-                and audio.getnchannels() in (1, 2) and 8000 <= audio.getframerate() <= 192000
-                and audio.getnframes() > 0)
-    except (wave.Error, EOFError):
+        spec, _ = pcm_header(source)
+        supported = spec["channels"] in (1, 2) and 8000 <= spec["sample_rate"] <= 192000
+    except ValueError:
         supported = False
     if not supported:
-        raise ValueError("已有成品为不支持的WAV规格；当前音轨需要单声道或双声道的8～192kHz PCM16 WAV，原文件未修改")
+        raise ValueError("已有成品为不支持的WAV规格；当前音轨需要单声道或双声道的8～192kHz 整数 PCM16／24／32 WAV，原文件未修改")
     current = authority.get("current_audio") or {}
     if ((row.get("current_audio") or {}).get("audio_id", "") != current.get("audio_id", "")):
         raise ValueError("当前槽位音频已改变，未覆盖新音轨")
@@ -358,7 +356,7 @@ def _pcm(path, registered, cancelled=None):
     if registered["source_kind"] == "silence" or origin_silence:
         from .land_voicepack import intentional_silence_info
         return intentional_silence_info(path, expected_duration=.1 if registered["source_kind"] == "silence" else None)
-    return pcm16_info(path, cancelled=cancelled)
+    return pcm_info(path, cancelled=cancelled)
 
 
 def _spec(info):
@@ -446,7 +444,7 @@ def validate_locked_prepared(project, record, item, settings, ffmpeg_path, *,
         else:
             from .manual_audio_processing import _scan, manual_identity
             measured = _scan(cache, work, "land_locked_final", expected_settings,
-                Path(ffmpeg_path), cancelled, manual_identity()["policy"])
+                Path(ffmpeg_path), cancelled, manual_identity(encoding=info["encoding"])["policy"])
             peak = measured.get("true_peak_dbtp")
             if type(peak) not in (int, float) or not math.isfinite(peak) or peak > expected_settings["max_true_peak_dbtp"]:
                 raise ValueError("复制音轨的最终真峰值无法验证或超过冻结上限；未发布")
@@ -470,7 +468,7 @@ def _locked_preparation(project, item, source, registered, lock, info, frozen_se
         "original_sha256": registered["sha256"], "audio_path": str(cache), "export_sha256": registered["sha256"],
         "settings": frozen_settings, "settings_hash": settings_hash(frozen_settings), "settings_sha256": settings_hash(frozen_settings),
         "processing_identity": locked_source_identity(lock), "component": component, "measurement": _measurement(lock, info),
-        "sample_rate": info["sample_rate"], "channels": info["channels"], "sample_width": 2,
+        "sample_rate": info["sample_rate"], "channels": info["channels"], "sample_width": info["sample_width"], "encoding": info["encoding"],
         "land_locked_source": lock, "intentional_silence": _measurement(lock, info)["intentional_silence"],
         "manual_adjustment": False, "manual_parameters": None, "manual_confirmation": None,
         "export_label": ("用户指定静音 · 0.1 秒" if lock["kind"] == "silence" else

@@ -7,7 +7,6 @@ from voicepack_backend.ui_i18n import tr, localize_message
 
 import copy
 import uuid
-import wave
 from pathlib import Path
 
 from PySide6.QtWidgets import QFileDialog
@@ -340,9 +339,8 @@ class ToolsWorkspaceController(LandWorkspaceController):
                 directory = processing_path(project, "cache") / "tool_silence"
                 directory.mkdir(parents=True, exist_ok=True)
                 path = directory / (uuid.uuid4().hex + ".wav")
-                with wave.open(str(path), "wb") as audio:
-                    audio.setparams((1, 2, 48000, 0, "NONE", "not compressed"))
-                    audio.writeframes(b"\0\0" * 4800)
+                from voicepack_backend.pcm_wav import write_slot_silence
+                write_slot_silence(path, settings)
                 return register_air_external_source(project, identity, path, speaker,
                     language=language, expected_text_revision=row["text_revision"],
                     expected_audio_id=(row.get("current_audio") or {}).get("audio_id", ""),

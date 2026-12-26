@@ -20,7 +20,8 @@ from pathlib import Path
 
 from .audio_export import (AudioExportCancelled, GeneratedSlotChanged, _check_current_source, _lock,
     _manual_item_scope, _publication_lock, _validate_item_owner, item_export_key)
-from .audio_processing import pcm16_info, processing_settings
+from .audio_processing import pcm_info, processing_settings
+from .pcm_wav import WIDTHS
 from .storage import (AUDIO_TRACK_INDEX_BYTES, contained_path, object_hash, read_audio_track_index,
     read_json, retry_on_transient_handle, safe_id, utc_now, write_json)
 from .audio_io import file_hash, file_token, cached_value, remember_written
@@ -186,12 +187,12 @@ def track_pcm_info(path, record, cancelled=None):
             raise AudioExportCancelled("音轨操作已取消")
         from .land_voicepack import intentional_silence_info
         return cached_value(path, "intentional_silence", lambda: intentional_silence_info(path))
-    return pcm16_info(path, cancelled=cancelled)
+    return pcm_info(path, cancelled=cancelled)
 
 
 def delivery_specification(settings, track):
     value = processing_settings(settings)
-    return {"format": "wav", "encoding": "pcm_s16le", "sample_width": 2,
+    return {"format": "wav", "encoding": value["encoding"], "sample_width": WIDTHS[value["encoding"]],
         "sample_rate": value["sample_rate"] or track["sample_rate"], "channels": value["channels"],
         **({"gain_db": track["gain_db"]} if track.get("gain_db") else {})}
 
@@ -622,6 +623,12 @@ def _retire_compact_sources_locked(project, *, task_ids, active_task_ids=(), pro
         if not receipt or task not in tasks:
             continue
         source = resolve_project_path(project, receipt.get("source_path", ""))
+        # Keep newly supported imports recoverable even when the processed
+        # base was quantised. The old generated-PCM16 retirement rule is unchanged.
+        if (receipt.get("raw_storage") == compact_audio.LAND_RAW_MODE
+                and (receipt.get("source_specification") or {}).get("encoding") != "pcm_s16le"):
+            result["deferred"].append(str(source))
+            continue
         if source in seen or not source.exists():
             continue
         seen.add(source)
@@ -957,7 +964,7 @@ def validate_track_record(project, record, item, settings=None, ffmpeg_path=None
     from .audio_edits import current_frames
     state = record["edit_state"]
     expected = {"rate": record["base_specification"]["sample_rate"],
-        "channels": record["base_specification"]["channels"], "width": 2,
+        "channels": record["base_specification"]["channels"], "width": record["base_specification"]["sample_width"],
         "original_frames": record["base_specification"]["frames"]}
     if any(state.get(key) != value for key, value in expected.items()):
         raise ValueError("音轨编辑时间线的底稿规格不一致")
@@ -1090,7 +1097,7 @@ def _sealed_track_record(project, item, prepared, info, base, identifier, raw_so
         base_sha256=prepared["export_sha256"], base_specification=_spec(info),
         original_specification=_spec(info), clip_specification=_spec(info),
         audio_path=str(base), export_sha256=prepared["export_sha256"], sha256=prepared["export_sha256"],
-        sample_rate=info["sample_rate"], channels=info["channels"], sample_width=2,
+        sample_rate=info["sample_rate"], channels=info["channels"], sample_width=info["sample_width"], encoding=info["encoding"],
         frame_count=info["frames"], duration=info["duration"],
         edit_state=new_edit_state(base), edit_revision=0, edit_manifest="", edit_history=[],
         source_item=copy.deepcopy(item), ready_status="ready", sealed_at=utc_now(),
@@ -1606,7 +1613,7 @@ def render_track_delivery(project, item, track, settings, ffmpeg_path, *,
                           work_directory, cancelled=None, direct_track_export=False):
     if not direct_track_export:
         validate_track_record(project, track, item, cancelled=cancelled, check_gain=True)
-    from .track_delivery_pcm import pcm_paths
+    from .track_delivery_pcm import delivery_frames, pcm_paths
     specification = delivery_specification(settings, track)
     gain_source, final = pcm_paths(project, track, specification)
     clip = Path(track["audio_path"])
@@ -1617,8 +1624,10 @@ def render_track_delivery(project, item, track, settings, ffmpeg_path, *,
     if cancelled and cancelled():
         raise AudioExportCancelled("导出已取消")
     same = final == clip
+    if not same and delivery_frames(final, track["clip_specification"], specification) != track["delivery_frames"]:
+        raise ValueError("交付缓存帧数与当前音轨不一致，未导出")
     return {"path": str(final), "sample_rate": specification["sample_rate"],
-        "channels": specification["channels"], "sample_width": 2,
+        "channels": specification["channels"], "sample_width": specification["sample_width"],
         "sha256": track["export_sha256"] if same else None,
         "delivery_specification": specification, "native_specification": track["clip_specification"],
         "reused_clip_bytes": same, "measurement": {}, "conversion_component": None,

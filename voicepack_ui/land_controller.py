@@ -11,7 +11,6 @@ import copy
 import threading
 import time
 import uuid
-import wave
 from dataclasses import replace
 from pathlib import Path
 
@@ -884,9 +883,8 @@ class LandWorkspaceController(QObject):
                 directory = processing_path(project, "cache") / "land_silence" / uuid.uuid4().hex
                 directory.mkdir(parents=True, exist_ok=False)
                 path = directory / "0.1s.wav"
-                with wave.open(str(path), "wb") as audio:
-                    audio.setparams((1, 2, 48000, 0, "NONE", "not compressed"))
-                    audio.writeframes(b"\0\0" * 4800)
+                from voicepack_backend.pcm_wav import write_slot_silence
+                write_slot_silence(path, settings)
                 return register_land_source(project, identity, path, "silence", speaker, revision,
                     metadata={"target_language": language}, cancelled=cancelled)
         self._schedule("插入静音", create, lambda store: self._registered(store, [identity], settings), writing=True)
@@ -1163,7 +1161,8 @@ class LandWorkspaceController(QObject):
             identity = failure.get("item_id")
             if identity and specification.get("sample_rate") and specification.get("channels"):
                 self.export([identity], delivery_override={"sample_rate": None,
-                    "channels": specification["channels"], "format": "wav", "encoding": "pcm_s16le"})
+                    "channels": specification["channels"], "format": "wav",
+                    "encoding": specification.get("encoding", "pcm_s16le")})
 
     def retry(self, identity):
         if self._closing:

@@ -14,9 +14,9 @@ class AudioDeskController : public QObject {
   Q_INVOKABLE void open();
   Q_INVOKABLE QString request(const QString& op, QVariantMap payload = {});
   Q_INVOKABLE QString localPath(const QUrl& url) const { return url.isLocalFile() ? url.toLocalFile() : QString(); }
-  Q_INVOKABLE void beginDrag(QQuickItem* item, const QString& kind, QVariantMap binding);
+  Q_INVOKABLE bool beginDrag(QQuickItem* item, const QString& kind, QVariantMap binding);
   Q_INVOKABLE QVariantMap takeDrop(const QString& token, const QString& kind);
-  Q_INVOKABLE void submitDrop(const QString& token, const QVariantMap& target);
+  Q_INVOKABLE bool submitDrop(const QString& token, const QVariantMap& target);
  signals:
   void openRequested();
   void leavingProduction();

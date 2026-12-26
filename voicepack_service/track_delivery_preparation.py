@@ -27,6 +27,12 @@ def _active_items(project, category):
     return [land_audio_item(row) for row in rows if row.get("current_audio")]
 
 
+def _depth_change(track, settings):
+    # Previously rendered audio remains intact until this specific slot is used.
+    old = track.get("delivery_specification") or track["clip_specification"]
+    return old["encoding"] != settings["encoding"]
+
+
 class _Preparation:
     def __init__(self):
         self.condition = Condition()
@@ -43,7 +49,8 @@ class _Preparation:
                 key = item_export_key(item)
                 track = tracks.get(key)
                 error = ""
-                if track_record_is_current(track, item) and not delivery_ready(track, settings):
+                if (track_record_is_current(track, item) and not _depth_change(track, settings)
+                        and not delivery_ready(track, settings)):
                     try:
                         ensure_track_delivery(project, item, track, settings)
                     except (ValueError, OSError) as exc:
@@ -74,7 +81,7 @@ def schedule(project, category, settings=None):
 
 
 def await_current(project, entries, settings):
-    """The publishing worker only waits for in-track work; it never renders audio."""
+    """Finish requested format changes for selected, non-skipped entries before publication."""
     stale = {item_export_key(entry["item"]): entry for entry in entries
              if not delivery_ready(entry["track"], settings)}
     if not stale:
@@ -87,8 +94,11 @@ def await_current(project, entries, settings):
     tracks = read_selected_tracks(project, stale.keys())
     for key, entry in stale.items():
         track = tracks.get(key)
-        if (not track_record_is_current(track, entry["item"]) or not delivery_ready(track, settings)
-                or any(track.get(k) != entry["track"].get(k) for k in ("base_id", "edit_revision", "gain_db"))):
+        current = (track_record_is_current(track, entry["item"]) and
+                   all(track.get(k) == entry["track"].get(k) for k in ("base_id", "edit_revision", "gain_db")))
+        if current and _depth_change(track, settings):
+            track = ensure_track_delivery(project, entry["item"], track, settings)
+        if not current or not delivery_ready(track, settings):
             reason = (preparation.completed.get(key) or preparation.error) if preparation else ""
             raise ValueError(f"{entry['filename']} 的在轨版本未就绪：" + (reason or "音轨或输出规格已更换，请重新选择当前版本"))
         entry["track"] = track

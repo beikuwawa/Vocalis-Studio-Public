@@ -424,9 +424,10 @@ def export_record_is_current(record, item, settings=None, verify_file=False):
         return False
     # Existing verified results stay usable when only automatic preparation's
     # measurement strategy changes; arbitrary processing policies stay stale.
+    encoding = (record.get("settings") or {}).get("encoding", "pcm_s16le")
     if record.get("manual_adjustment"):
         from .manual_audio_processing import manual_identity
-        identity = manual_identity()
+        identity = manual_identity(encoding=encoding)
     elif (isinstance(record.get("processing_identity"), dict) and
           record["processing_identity"].get("algorithm_id") == "bounded-speech-dynamics-prepare-v2"):
         # A verified pre-upgrade preparation retains its original bytes and
@@ -437,7 +438,7 @@ def export_record_is_current(record, item, settings=None, verify_file=False):
         identity["policy"]["measurement"]["acceptance"] = "loudnorm_input_lufs_and_true_peak"
     else:
         automatic = processing_identity(automatic_prepare=True)
-        identity = automatic if record.get("processing_identity") == automatic else processing_identity()
+        identity = automatic if record.get("processing_identity") == automatic else processing_identity(encoding=encoding)
     if record.get("processing_identity") != identity:
         return False
     if verify_file:
@@ -623,7 +624,7 @@ def preview_mismatch_reason(record, failure, current_settings=None, *,
     if (current_hash is not None
             and record.get("settings_hash", record.get("settings_sha256")) != current_hash):
         return "settings"
-    if record.get("processing_identity") != manual_identity():
+    if record.get("processing_identity") != manual_identity(encoding=(record.get("settings") or {}).get("encoding", "pcm_s16le")):
         return "identity"
     if expected_params is not None:
         manual = record.get("manual_parameters") or {}
@@ -942,8 +943,15 @@ def _private_source(project, item, source, work, cancelled):
         remember_written(target, digest.hexdigest())
         return digest.hexdigest()
     current = work / "input.wav"
-    actual = duplicate(source, current, item.get("sha256"))
     state = item.get("edit_state")
+    metadata = None
+    if not state and item.get("source_kind") == "external" and item.get("sha256"):
+        from .audio_io import cached_value, peek_value
+        metadata = peek_value(source, "source_info")
+    actual = duplicate(source, current, item.get("sha256"))
+    if metadata is not None:
+        # The private bytes just matched this registered source's digest.
+        cached_value(current, "source_info", lambda: metadata)
     if state:
         from .audio_edits import write_edit_wave
         original = contained_path(project, state["original_path"])
@@ -984,6 +992,7 @@ def export_audio_items(items, destination, *, project_path, speaker_id, task_id,
             cancelled=cancelled, progress=progress, sample_rate=sample_rate, ffmpeg_path=ffmpeg_path)
     from .audio_processing import (ProcessingCancelled, component_identity, process_audio,
         processing_identity, processing_settings, settings_hash)
+    from .pcm_wav import WIDTHS
     manual_mode = manual_parameters is not None
     track_mode = track_records is not None
     publication_inputs = {} if direct_track_export else None
@@ -998,14 +1007,15 @@ def export_audio_items(items, destination, *, project_path, speaker_id, task_id,
     if track_mode:
         from .audio_tracks import (delivery_specification, render_track_delivery, track_publication_guard,
             validate_track_record)
+    encoding = settings.get("encoding", "pcm_s16le")
     if manual_mode:
         from .manual_audio_processing import manual_identity, process_manual_audio, _parameters
-        current_identity = manual_identity()
+        current_identity = manual_identity(encoding=encoding)
         manual_parameters = _parameters(copy.deepcopy(manual_parameters))
     elif direct_track_export:
         current_identity = {"algorithm_id": "current-track-delivery-v1"}
     else:
-        current_identity = processing_identity(automatic_prepare=purpose == "prepare")
+        current_identity = processing_identity(automatic_prepare=purpose == "prepare", encoding=encoding)
     project = Path(project_path).resolve()
     safe_id(speaker_id)
     safe_id(task_id)
@@ -1070,6 +1080,7 @@ def export_audio_items(items, destination, *, project_path, speaker_id, task_id,
     reference_paths = {Path(value).resolve() for value in protected_paths if value}
     private_track_paths = set()
     reference_tasks = set()
+    task_dirs = {}
     # Collect before the first publication: one item's output must not overwrite
     # another selected item's original reference. Full ownership is still
     # validated independently inside the per-item loop.
@@ -1086,7 +1097,9 @@ def export_audio_items(items, destination, *, project_path, speaker_id, task_id,
             if (owner_speaker, owner_task) in reference_tasks:
                 continue
             reference_tasks.add((owner_speaker, owner_task))
-            state = read_json(speaker_path(project, owner_speaker, "tasks") / owner_task / "state.json")
+            if owner_speaker not in task_dirs:
+                task_dirs[owner_speaker] = speaker_path(project, owner_speaker, "tasks")
+            state = read_json(task_dirs[owner_speaker] / owner_task / "state.json")
             reference_paths.update(_task_reference_paths(state.get("request", {})))
         except (ValueError, OSError, TypeError):
             pass
@@ -1350,7 +1363,8 @@ def export_audio_items(items, destination, *, project_path, speaker_id, task_id,
                 "settings_sha256": signature, "component": processed.get("conversion_component", component),
                 "processing_identity": identity,
                 "measurement": processed["measurement"], "sample_rate": processed["sample_rate"],
-                "channels": processed["channels"], "sample_width": 2, "created_at": utc_now(),
+                "channels": processed["channels"], "sample_width": WIDTHS[encoding], "encoding": encoding,
+                "created_at": utc_now(),
                 "log_directory": str(work / "processing"), "cache_key": key, "preview": bool(preview)}
             if item.get("scope") == "land" or item.get("scope") == "air" and item.get("source_kind") in ("external", "silence"):
                 record.update(scope=item["scope"],

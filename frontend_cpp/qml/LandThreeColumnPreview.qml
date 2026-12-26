@@ -94,7 +94,7 @@ Rectangle {
         showGeneration: !view.toolsMode
         filenameMarker: view.showSpeakerSources ? trackSourceMarker : null
         showTrackGain: enabled
-        allowDeskTransfer: view.toolsMode
+        allowDeskTransfer: true
         slotNote: view.noteScopeReady && enabled && detailList.currentItem
                   ? detailList.currentItem.slotNote : ""
         enabled: parent !== parkedEditor && view.expandedItemId === view.slotId

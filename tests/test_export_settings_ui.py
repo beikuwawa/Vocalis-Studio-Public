@@ -91,7 +91,12 @@ class ExportSettingsTests(unittest.TestCase):
         self.assertFalse(panel.toggle.icon().isNull())
         panel.toggle.setChecked(True)
         self.assertFalse(panel.toggle.icon().isNull())
+        self.assertIn("48000 Hz", panel.toggle.text())
+        self.assertIn("PCM16", panel.toggle.text())
+        panel.rate.setCurrentIndex(panel.rate.findData(None))
         self.assertIn("源采样率", panel.toggle.text())
+        panel.encoding.setCurrentIndex(panel.encoding.findData("pcm_s24le"))
+        self.assertIn("PCM24", panel.toggle.text())
         panel.loudness.setChecked(False)
         self.assertFalse(panel.target.isEnabled())
         self.assertEqual(panel.target.value(), -10)
@@ -101,6 +106,8 @@ class ExportSettingsTests(unittest.TestCase):
         self.assertTrue(panel.flush())
         reopened = self.panel()
         self.assertFalse(reopened.loudness.isChecked())
+        self.assertIsNone(reopened.rate.currentData())
+        self.assertEqual(reopened.encoding.currentData(), "pcm_s24le")
         self.assertEqual(reopened.channels.currentData(), 2)
 
     def test_two_panels_refresh_shared_preference_and_root_does_not_invalidate_cache(self):
@@ -253,10 +260,12 @@ class ExportPageIntegrationTests(unittest.TestCase):
         fixture = self.fixture
         ui = fixture.imported(fixture.workspace())
         fixture.audio_fixture(ui)
-        self.assertTrue(ui.export_settings_panel.flush())
-        prepared = patch.object(ui, '_prepared_record', side_effect=lambda item: dict(state='ready', audio_path=item['audio_path']))
-        prepared.start()
-        self.addCleanup(prepared.stop)
+        panel = ui.export_settings_panel
+        self.assertTrue(panel.flush())
+        self.assertEqual(panel.rate.currentData(), 48000)
+        panel.rate.setCurrentIndex(panel.rate.findData(None))
+        self.assertTrue(panel.flush())
+        self.assertIsNone(ExportSettingsStore(fixture.project).load()[0]['sample_rate'])
         captured = []
         with patch.object(ui.exporter, "start", side_effect=lambda args: captured.append(copy.deepcopy(args)) or "captured"), \
              patch("voicepack_ui.air_workspace.QFileDialog.getExistingDirectory", side_effect=AssertionError("正常导出不得选目录")):
@@ -300,7 +309,7 @@ class ExportPageIntegrationTests(unittest.TestCase):
         export = fixture.project / "exports/air/zh/vws_ahead.wav"
         export.parent.mkdir(parents=True, exist_ok=True)
         export.write_bytes(path.read_bytes())
-        from voicepack_backend.audio_export import item_export_key
+        from voicepack_backend.audio_export import _register_export, item_export_key
         from voicepack_backend.audio_processing import processing_identity
         key = item_export_key(item)
         ready = ui._prepared_record(item)
@@ -313,7 +322,7 @@ class ExportPageIntegrationTests(unittest.TestCase):
             "source_sha256": item["sha256"], "audio_id": item["audio_id"],
             "text_revision": item.get("text_revision"), "settings_hash": processing_hash(ui.export_settings_panel.values()),
             "processing_identity": processing_identity()}
-        write_json(fixture.project / "audio_exports.json", {"schema_version": 1, "revision": 1, "records": {key: record}})
+        _register_export(fixture.project, [dict(record, export_key=key)])
         ui._playback_trigger = row["trigger_id"]
         ui._playback_modes[key] = "export"
         ui._bind_playback(row)

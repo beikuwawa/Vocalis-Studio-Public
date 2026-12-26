@@ -10,13 +10,13 @@ from __future__ import annotations
 
 from voicepack_backend import audio_state
 from voicepack_backend.ui_i18n import tr
+from .pcm_wav import wav_stream_structure
 
 import os
 import threading
 import uuid
 from collections import OrderedDict
 import stat
-import struct
 from pathlib import Path
 
 from voicepack_backend.export_settings import ExportSettingsStore, export_language
@@ -168,7 +168,7 @@ class _LandProductPaths(dict):
 
 
 def supports_finished_pcm(info):
-    return (info['codec'] == 1 and info['bits'] == 16 and info['channels'] in (1, 2)
+    return (info['codec'] == 1 and info['bits'] in (16, 24, 32) and info['channels'] in (1, 2)
             and 8000 <= info['sample_rate'] <= 192000 and info['frames'] > 0)
 
 
@@ -220,7 +220,7 @@ def land_export_header(path):
     if info['fingerprint'] != observed:
         raise BlockingIOError(tr('文件正在写入'))
     if not supports_finished_pcm(info):
-        raise ValueError(tr('已有成品为不支持的WAV规格；当前音轨需要单声道或双声道的8～192kHz PCM16 WAV，原文件未修改'))
+        raise ValueError(tr('已有成品为不支持的WAV规格；当前音轨需要单声道或双声道的8～192kHz 整数 PCM16 / PCM24 / PCM32 WAV，原文件未修改'))
     return observed
 
 
@@ -229,57 +229,18 @@ def file_identity(value):
 
 
 def wav_header(path, *, details=False):
-    """Read at most 64 KiB of metadata; never decode/hash the audio payload."""
+    """Read only chunk headers and format data, skipping BWF metadata and audio bytes."""
     with Path(path).open('rb') as source:
         before = os.fstat(source.fileno())
         if not stat.S_ISREG(before.st_mode):
             raise ValueError(tr('目标不是普通WAV文件'))
-        head = source.read(12)
-        if len(head) != 12 or head[:4] != b'RIFF' or head[8:] != b'WAVE':
-            raise ValueError(tr('不是有效的RIFF WAV文件'))
-        declared = struct.unpack('<I', head[4:8])[0] + 8
-        if declared > before.st_size or declared < 44:
-            raise ValueError(tr('WAV尚未写入完整或长度无效'))
-        frame_bytes = None
-        data_bytes = None
-        cursor = 12
-        for _ in range(64):
-            if cursor + 8 > min(declared, 65536):
-                break
-            source.seek(cursor)
-            chunk = source.read(8)
-            if len(chunk) != 8:
-                break
-            name, size = chunk[:4], struct.unpack('<I', chunk[4:])[0]
-            end = cursor + 8 + size
-            if end > declared or end > before.st_size:
-                raise ValueError(tr('WAV块长度超出已落盘文件'))
-            if name == b'fmt ':
-                if size < 16 or size > 4096:
-                    raise ValueError(tr('WAV格式头无效'))
-                raw = source.read(min(size, 40))
-                if len(raw) < 16:
-                    raise ValueError(tr('WAV格式头不完整'))
-                codec, channels, rate, byte_rate, alignment, bits = struct.unpack('<HHIIHH', raw[:16])
-                if codec == 0xfffe and len(raw) >= 40:
-                    codec = struct.unpack('<H', raw[24:26])[0]
-                if (codec not in (1, 3) or channels < 1 or rate < 1 or bits not in (8, 16, 24, 32, 64)
-                        or bits % 8 or alignment != channels * bits // 8
-                        or byte_rate != rate * alignment or (codec == 3 and bits not in (32, 64))):
-                    raise ValueError(tr('WAV格式头不受支持或不一致'))
-                frame_bytes = alignment
-            elif name == b'data':
-                data_bytes = size
-                if frame_bytes is not None:
-                    break
-            cursor = end + (size & 1)
-        if not frame_bytes or not data_bytes or data_bytes % frame_bytes:
-            raise ValueError(tr('WAV没有有效的非零音频帧或头部超出轻量检查范围'))
+        info, _ = wav_stream_structure(source, before.st_size)
         after = os.fstat(source.fileno())
         if file_identity(before) != file_identity(after):
             raise BlockingIOError(tr('文件正在写入'))
         fingerprint = file_identity(after)
         if details:
-            return {'fingerprint': fingerprint, 'codec': codec, 'channels': channels,
-                    'sample_rate': rate, 'bits': bits, 'frames': data_bytes // frame_bytes}
+            return {'fingerprint': fingerprint, 'codec': 3 if info['encoding'].startswith('pcm_f') else 1,
+                    'channels': info['channels'], 'sample_rate': info['sample_rate'],
+                    'bits': 8 * info['sample_width'], 'frames': info['frames']}
         return fingerprint

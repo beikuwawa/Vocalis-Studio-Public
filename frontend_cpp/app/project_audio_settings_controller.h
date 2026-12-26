@@ -30,6 +30,8 @@ class ProjectAudioSettingsController : public QObject {
   Q_PROPERTY(QString toleranceError READ toleranceError NOTIFY changed)
   Q_PROPERTY(QString peakError READ peakError NOTIFY changed)
   Q_PROPERTY(QString rootError READ rootError NOTIFY changed)
+  Q_PROPERTY(QStringList formatOptions READ formatOptions CONSTANT)
+  Q_PROPERTY(int formatIndex READ formatIndex NOTIFY changed)
   Q_PROPERTY(QStringList rateOptions READ rateOptions NOTIFY changed)
   Q_PROPERTY(QStringList channelOptions READ channelOptions NOTIFY changed)
   Q_PROPERTY(int rateIndex READ rateIndex NOTIFY changed)
@@ -62,6 +64,8 @@ class ProjectAudioSettingsController : public QObject {
   QString toleranceError() const;
   QString peakError() const;
   QString rootError() const;
+  QStringList formatOptions() const;
+  int formatIndex() const;
   QStringList rateOptions() const;
   QStringList channelOptions() const;
   int rateIndex() const;
@@ -79,6 +83,7 @@ class ProjectAudioSettingsController : public QObject {
   Q_INVOKABLE void setTargetLufsText(const QString& text);
   Q_INVOKABLE void setToleranceText(const QString& text);
   Q_INVOKABLE void setPeakText(const QString& text);
+  Q_INVOKABLE void setFormatIndex(int index);
   Q_INVOKABLE void setRateIndex(int index);
   Q_INVOKABLE void setChannelIndex(int index);
   Q_INVOKABLE void setExportRoot(const QString& path);

@@ -1,14 +1,29 @@
 """Preparation/publication separation, with isolated synthetic audio fixtures."""
+import array
 import copy
+import os
+import subprocess
 import unittest
+import wave
 from pathlib import Path
 from unittest.mock import patch
 
 from tests import test_manual_export as manual_fixtures
 from voicepack_backend import audio_preparation as preparation
-from voicepack_backend.audio_export import get_export_record, read_manual_failures
-from voicepack_backend.audio_processing import DEFAULT_PROCESSING
+from voicepack_backend.audio_edits import keep_selection, new_edit_state, write_edit_wave
+from voicepack_backend.audio_export import build_manual_confirmation, get_export_record, read_manual_failures
+from voicepack_backend.audio_processing import DEFAULT_PROCESSING, _measurement
+from voicepack_backend.export_settings import ExportSettingsStore
 from voicepack_backend.storage import file_hash, read_json, write_json
+
+
+def measured_peak(ffmpeg, path):
+    """Independent test-only measurement after publication."""
+    scan = subprocess.run([str(ffmpeg), "-nostdin", "-hide_banner", "-i", str(path),
+        "-af", "loudnorm=print_format=json", "-f", "null", os.devnull],
+        stdout=subprocess.DEVNULL, stderr=subprocess.PIPE, check=True,
+        creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
+    return _measurement(scan.stderr.decode("utf-8", errors="replace"))["input_tp"]
 
 
 class AudioPreparationTests(unittest.TestCase):
@@ -29,6 +44,39 @@ class AudioPreparationTests(unittest.TestCase):
             project_path=self.project, project_id="p1", speaker_id="s1", task_id="t1",
             settings=self.settings, ffmpeg_path=self.ffmpeg, **kwargs)
 
+    def register_fixture(self, item):
+        item["sha256"] = file_hash(item["audio_path"])
+        self.case.original_hashes[item["audio_path"]] = item["sha256"]
+        state = read_json(self.case.state_path)
+        state["result_data"]["items"] = self.case.originals
+        write_json(self.case.state_path, state)
+        self.case.generation_bytes = self.case.state_path.read_bytes()
+
+    def manual_failure(self, *others):
+        # Short tones now get a gate estimate. This one-second edit has a
+        # measurable peak but too little total energy for integrated LUFS.
+        original = self.case.originals[0]
+        pcm = array.array("h", [0]) * 96000
+        pcm[5300] = 200  # Inside both the source edit and the later 100:1000 crop.
+        with wave.open(original["audio_path"], "wb") as handle:
+            handle.setparams((1, 2, 48000, 0, "NONE", "not compressed"))
+            handle.writeframes(pcm.tobytes())
+        self.register_fixture(original)
+        edit = keep_selection(new_edit_state(original["audio_path"]), 4800, 52800)
+        owner = dict(project_id="p1", speaker_id="s1", task_id="t1", item_id=original["item_id"])
+        edited = write_edit_wave(original["audio_path"], edit,
+            self.case.speaker / "audio/generated/edited/pulse.wav", owner)
+        item = dict(original, audio_path=edited["path"], sha256=edited["sha256"],
+            edit_manifest=edited["manifest_path"], edit_state=edit,
+            original_path=original["audio_path"], original_sha256=original["sha256"])
+        result = self.prepare([item, *others])
+        self.assertEqual(result["stats"]["failed"], 1, result["failures"])
+        self.assertEqual(result["stats"]["ready"], len(others))
+        self.assertEqual(result["failures"][0]["category"], "valid_unmeasurable_loudness")
+        failure, = read_manual_failures(self.project)
+        self.assertEqual(failure["failure_id"], result["failures"][0]["failure_id"])
+        return item, failure
+
     def test_auto_prepare_is_ready_and_publish_copies_exact_bytes_without_dsp(self):
         item = self.case.originals[0]
         ready = self.prepare([item])["items"][0]
@@ -48,11 +96,18 @@ class AudioPreparationTests(unittest.TestCase):
         self.assertTrue((self.project / "audio_preparations.json").is_file())
         self.case.assert_generation_unchanged()
 
-    def test_short_manual_exception_is_confirmed_before_publish_and_survives_reopen(self):
+    def test_short_tone_is_estimated_without_creating_a_manual_failure(self):
         item = self.case.items[0]
-        automatic = self.prepare([item])
-        self.assertEqual(automatic["stats"]["failed"], 1)
-        failure = read_manual_failures(self.project)[0]
+        result = self.prepare([item])
+        self.assertEqual(result["stats"]["ready"], 1, result["failures"])
+        ready = result["items"][0]
+        self.assertEqual(ready["measurement"]["loudness_method"], "estimated")
+        self.assertEqual(ready["clip_specification"]["frames"], 14400)
+        self.assertEqual(read_manual_failures(self.project), [])
+        self.case.assert_generation_unchanged()
+
+    def test_manual_intake_is_confirmed_once_before_publish_and_survives_reopen(self):
+        item, failure = self.manual_failure()
         self.assertEqual(failure["purpose"], "prepare")
         pending = preparation.read_prepared_records(self.project)["requests"]["free:s1:t1:item1"]
         self.assertEqual(pending["state"], "needs_manual")
@@ -60,11 +115,13 @@ class AudioPreparationTests(unittest.TestCase):
         manual = self.prepare([item], manual_parameters={"gain_db": 3., "limiter_enabled": False},
             manual_failure_id=failure["failure_id"])["items"][0]
         self.assertEqual(manual["ready_status"], "confirmation_required")
+        # Direct manual export still requires the exception. Adopting a
+        # preview into a track requires just the explicit per-item decision.
         with self.assertRaisesRegex(ValueError, "确认"):
-            preparation.confirm_prepared_item(self.project, item, prepared_id=manual["preparation_id"])
+            build_manual_confirmation(manual, item)
         self.assertEqual(self.publish([item])["stats"]["exported"], 0)
-        confirmed = preparation.confirm_prepared_item(self.project, item,
-            exception_confirmed=True, prepared_id=manual["preparation_id"])
+        confirmed = preparation.confirm_prepared_item(self.project, item, prepared_id=manual["preparation_id"])
+        self.assertFalse(confirmed["manual_confirmation"]["scope"]["exception_confirmed"])
         self.assertEqual(confirmed["ready_status"], "ready")
         reopened = preparation.get_prepared_record(self.project, item)
         self.assertEqual(reopened["manual_confirmation"], confirmed["manual_confirmation"])
@@ -150,19 +207,18 @@ class AudioPreparationTests(unittest.TestCase):
         self.assertEqual(result["stats"]["ready"], 1, result["failures"])
 
     def test_mixed_auto_manual_ready_batch_publishes_without_dsp_or_repeat_exception(self):
-        short, normal = self.case.items[0], self.case.originals[1]
-        self.prepare([short, normal])
-        failure = read_manual_failures(self.project)[0]
-        manual = self.prepare([short], manual_parameters={"gain_db": 0., "limiter_enabled": False},
+        normal = self.case.originals[1]
+        item, failure = self.manual_failure(normal)
+        manual = self.prepare([item], manual_parameters={"gain_db": 0., "limiter_enabled": False},
             manual_failure_id=failure["failure_id"])["items"][0]
-        preparation.confirm_prepared_item(self.project, short, exception_confirmed=True,
+        preparation.confirm_prepared_item(self.project, item,
             prepared_id=manual["preparation_id"])
         with patch("voicepack_backend.audio_processing.process_audio", side_effect=AssertionError("unexpected DSP")), \
                 patch("voicepack_backend.manual_audio_processing.process_manual_audio", side_effect=AssertionError("unexpected DSP")):
-            result = self.publish([short, normal])
+            result = self.publish([item, normal])
             self.assertEqual(result["stats"]["exported"], 2, result["failures"])
             target_hashes = {row["audio_path"]: row["export_sha256"] for row in result["items"]}
-            repeated = self.publish([short, normal], replace_existing=True, expected_targets=target_hashes)
+            repeated = self.publish([item, normal], replace_existing=True, expected_targets=target_hashes)
         self.assertEqual(repeated["stats"]["exported"], 2, repeated["failures"])
         self.assertTrue(all(row.get("backup_path") for row in repeated["items"]))
         self.assertEqual([row["export_sha256"] for row in result["items"]],
@@ -178,24 +234,25 @@ class AudioPreparationTests(unittest.TestCase):
         self.assertEqual(result["stats"]["failed"], 1)
         self.assertIn("算法", result["failures"][0]["error"])
 
-    def test_loudness_disabled_track_delivery_still_enforces_frozen_peak_ceiling(self):
-        # Delivery preserves sound and refuses peak violations. It never repairs
-        # a locked base by quietly changing gain or applying another limiter.
+    def test_loudness_disabled_delivery_preserves_audio_above_inactive_peak_setting(self):
         self.settings.update(loudness_enabled=False, max_true_peak_dbtp=-9.)
         item = self.case.originals[0]
         from tests.test_manual_audio_processing import synthetic_wave
         synthetic_wave(item["audio_path"], amplitude=28600)
-        item["sha256"] = file_hash(item["audio_path"])
-        state = read_json(self.case.state_path)
-        state["result_data"]["items"][0] = copy.deepcopy(item)
-        write_json(self.case.state_path, state)
+        self.register_fixture(item)
         ready = self.prepare([item])["items"][0]
         self.assertEqual(ready["ready_status"], "ready")
         self.assertGreater(ready["measurement"]["true_peak_dbtp"], -9.)
-        result = self.publish([item])
-        self.assertEqual(result["stats"]["exported"], 0)
-        self.assertEqual(result["failures"][0]["category"], "track_peak_exceeded")
-        self.assertFalse(result["failures"][0]["remediable"])
+        self.assertEqual(ready["measurement"]["processing_mode"], "disabled")
+        self.assertEqual(ready["measurement"]["applied_gain_db"], 0.)
+        with patch("subprocess.Popen", side_effect=AssertionError("unexpected processing or scan")):
+            result = self.publish([item])
+        self.assertEqual(result["stats"]["exported"], 1, result["failures"])
+        output = result["items"][0]
+        self.assertEqual(output["measurement"], {})
+        self.assertEqual(file_hash(output["audio_path"]), file_hash(ready["delivery_path"]))
+        self.assertEqual(measured_peak(self.ffmpeg, output["audio_path"]), ready["measurement"]["true_peak_dbtp"])
+        self.case.assert_generation_unchanged()
 
     def test_reopen_marks_interrupted_preparing_as_pending_without_restarting(self):
         item = self.case.originals[0]
@@ -206,9 +263,7 @@ class AudioPreparationTests(unittest.TestCase):
         self.assertFalse(self.case.destination.exists())
 
     def test_confirmed_manual_track_rejects_further_sound_changes_and_keeps_ready_bytes(self):
-        item = self.case.items[0]
-        self.prepare([item])
-        failure = read_manual_failures(self.project)[0]
+        item, failure = self.manual_failure()
         first = self.prepare([item], manual_parameters={"gain_db": 0., "limiter_enabled": False},
             manual_failure_id=failure["failure_id"])["items"][0]
         old_ready = preparation.confirm_prepared_item(self.project, item,
@@ -223,9 +278,7 @@ class AudioPreparationTests(unittest.TestCase):
         self.assertEqual(self.publish([item])["items"][0]["export_sha256"], old_ready["export_sha256"])
 
     def test_queued_publish_cannot_silently_pick_a_new_crop_revision(self):
-        item = self.case.items[0]
-        self.prepare([item])
-        failure = read_manual_failures(self.project)[0]
+        item, failure = self.manual_failure()
         initial = self.prepare([item], manual_parameters={"gain_db": 0., "limiter_enabled": False},
             manual_failure_id=failure["failure_id"])["items"][0]
         frozen = preparation.confirm_prepared_item(self.project, item,
@@ -240,9 +293,7 @@ class AudioPreparationTests(unittest.TestCase):
     def test_auxiliary_remedy_save_failure_reports_warning_but_keeps_confirmed_ready(self):
         # Explicit I/O fault substitute: the actual primary index still writes
         # atomically, while only auxiliary remedy persistence is denied.
-        item = self.case.items[0]
-        self.prepare([item])
-        failure = read_manual_failures(self.project)[0]
+        item, failure = self.manual_failure()
         candidate = self.prepare([item], manual_parameters={"gain_db": 0., "limiter_enabled": False},
             manual_failure_id=failure["failure_id"])["items"][0]
         real_write = preparation.write_json
@@ -264,9 +315,7 @@ class AudioPreparationTests(unittest.TestCase):
         self.assertEqual(len(read_manual_failures(self.project)), 1)
 
     def test_cancel_during_confirmation_keeps_unconfirmed_manual_candidate(self):
-        item = self.case.items[0]
-        self.prepare([item])
-        failure = read_manual_failures(self.project)[0]
+        item, failure = self.manual_failure()
         candidate = self.prepare([item], manual_parameters={"gain_db": 0., "limiter_enabled": False},
             manual_failure_id=failure["failure_id"])["items"][0]
         checking = {"cancelled": False}
@@ -303,11 +352,9 @@ class AudioPreparationTests(unittest.TestCase):
         self.case.assert_generation_unchanged()
 
     def test_pending_manual_generation_keeps_submitted_settings_when_preferences_change(self):
-        item = self.case.items[0]
-        self.prepare([item])
-        failure = read_manual_failures(self.project)[0]
-        write_json(self.project / "export_settings.json", {"settings": dict(self.settings,
-            target_lufs=-20., sample_rate=16000, channels=2)})
+        item, failure = self.manual_failure()
+        ExportSettingsStore(self.project).save(dict(self.settings,
+            target_lufs=-20., sample_rate=16000, channels=2), 0)
         candidate = self.prepare([item], manual_parameters={"gain_db": 0., "limiter_enabled": False},
             manual_failure_id=failure["failure_id"])
         self.assertEqual(candidate["stats"]["prepared"], 1, candidate["failures"])
@@ -353,7 +400,7 @@ class AudioPreparationTests(unittest.TestCase):
         old_base_bytes = Path(sealed["base_audio_path"]).read_bytes()
         (self.project / "audio_tracks.json").unlink()
         self.settings = dict(self.settings, target_lufs=-20., sample_rate=16000, channels=2)
-        write_json(self.project / "export_settings.json", {"settings": self.settings})
+        ExportSettingsStore(self.project).save(self.settings, 0)
         with patch("voicepack_backend.audio_processing.process_audio", side_effect=AssertionError("unexpected DSP")) as automatic, \
                 patch("voicepack_backend.manual_audio_processing.process_manual_audio", side_effect=AssertionError("unexpected manual DSP")) as manual:
             result = self.prepare([item])

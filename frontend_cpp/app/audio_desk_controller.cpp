@@ -104,12 +104,12 @@ void AudioDeskController::send(const Request& req, bool queued) {
     }
   });
 }
-void AudioDeskController::beginDrag(QQuickItem* item, const QString& kind, QVariantMap binding) {
-  if (!active_ || !item || !item->window() || client_->openedPath().isEmpty() || !dragToken_.isEmpty()) return;
-  if (kind != "track" && kind != "material") return;
+bool AudioDeskController::beginDrag(QQuickItem* item, const QString& kind, QVariantMap binding) {
+  if (!active_ || !item || !item->window() || client_->openedPath().isEmpty() || !dragToken_.isEmpty()) return false;
+  if (kind != "track" && kind != "material") return false;
   if ((kind == "track" && (binding.value("item_id").toString().isEmpty()
       || (binding.value("base_id").toString().isEmpty() && binding.value("directory_revision").toString().isEmpty())))
-      || (kind == "material" && binding.value("material_id").toString().isEmpty())) return;
+      || (kind == "material" && binding.value("material_id").toString().isEmpty())) return false;
   dragKind_ = kind;
   dragToken_ = QUuid::createUuid().toString(QUuid::WithoutBraces);
   binding.insert("project_id", client_->openedProjectId());
@@ -119,10 +119,11 @@ void AudioDeskController::beginDrag(QQuickItem* item, const QString& kind, QVari
   mime->setData(QStringLiteral("application/x-vocalis-desk-").append(kind), dragToken_.toUtf8());
   auto* drag = new QDrag(item->window());
   drag->setMimeData(mime);
-  drag->exec(Qt::CopyAction, Qt::CopyAction);
+  const auto action = drag->exec(Qt::CopyAction, Qt::CopyAction);
   drag->deleteLater();
   dragToken_.clear();
   dragBinding_.clear();
+  return action == Qt::CopyAction;
 }
 QVariantMap AudioDeskController::takeDrop(const QString& token, const QString& kind) {
   if (!active_ || token.isEmpty() || token != dragToken_ || kind != dragKind_
@@ -131,9 +132,10 @@ QVariantMap AudioDeskController::takeDrop(const QString& token, const QString& k
   dragToken_.clear();
   return dragBinding_;
 }
-void AudioDeskController::submitDrop(const QString& token, const QVariantMap& target) {
+bool AudioDeskController::submitDrop(const QString& token, const QVariantMap& target) {
   const auto material = takeDrop(token, "material");
-  if (!material.isEmpty() && !target.value("item_id").toString().isEmpty())
-    emit assignRequested(material, target);
+  if (material.isEmpty() || target.value("item_id").toString().isEmpty()) return false;
+  emit assignRequested(material, target);
+  return true;
 }
 }  // namespace vocalis::app

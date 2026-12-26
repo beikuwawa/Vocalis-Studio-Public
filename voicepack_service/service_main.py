@@ -589,21 +589,42 @@ def _dispatch_audio_desk(conn, state, envelope):
         check = state.desk_media.capture(payload)
         owner = _land_ops(state, conn)
 
-        def present(result):
-            if op in ("desk.media.overwrite", "desk.media.commit"):
-                category, item = result["category"], result["item_id"]
-                project = Path(payload["project_path"])
-                current = _project_ops(state).opened or {}
-                if current.get("path") == project and current.get("config", {}).get("project_id") == payload["project_id"]:
-                    reader = _air_audio_ops(state, conn) if category == "air" else owner
-                    reader._request_audio_states(project, [item], result["language"])
-                    conn.send(build_event(category + ".audio.changed", {
-                        **result, "state": "ready", "has_track": True, "project_id": payload["project_id"],
-                        "project_path": str(project)}))
-            return result
+        project = Path(payload["project_path"])
+        land_update = {}
+
+        def land_changed(target, candidate_id):
+            # Runs on the existing media worker, after publish or rollback, never on the IPC thread.
+            from voicepack_service.land_ops import _land_audio_update
+            land_update.update(_land_audio_update(project, target["item_id"], candidate_id),
+                               item_id=target["item_id"], language=target["language"],
+                               material_id=payload["material_id"], targeted_land_update=True)
+
+        def present(result, error):
+            if not land_update and (error or op not in ("desk.media.overwrite", "desk.media.commit")):
+                return
+            current = _project_ops(state).opened or {}
+            if current.get("path") != project or current.get("config", {}).get("project_id") != payload["project_id"]:
+                return
+            category = "land" if land_update else result["category"]
+            change = land_update or result
+            ready = not land_update or "item" in land_update
+            if ready:
+                reader = _air_audio_ops(state, conn) if category == "air" else owner
+                reader._request_audio_states(project, [change["item_id"]], change["language"])
+            conn.send(build_event(category + ".audio.changed", {
+                **change, "state": "ready" if ready else "error", "has_track": ready,
+                "audio_id": (change.get("item") or change).get("audio_id", ""),
+                "project_id": payload["project_id"], "project_path": str(project)}))
 
         def start(args, reply):
-            owner._queue_audio_io(lambda: state.desk_media.run(op, args, check=check), present, reply, "audio_desk_error")
+            def finished(result, error):
+                try:
+                    present(result, error)
+                finally:
+                    reply(result, error)
+
+            owner._queue_audio_io(lambda: state.desk_media.run(op, args, check=check, land_changed=land_changed),
+                                  lambda result: result, finished, "audio_desk_error")
         _dispatch_track_io(conn, state, envelope, start)
     except ProjectOpsError as exc:
         conn.send(build_rep_err(envelope, exc.code, exc.params))
@@ -1758,10 +1779,12 @@ def _dispatch_project(conn, state, envelope):
                                  audit=pack._audit_projection(), job=pack._job_projection(),
                                  audit_items=pack._audit_raw.get("items", ()), last_build=pack._last_build)
             root = opened["path"]
-            records = tuple(manager.records()) if manager is not None else ()
+            production_only = payload.get("production_only") is True
+            records = tuple(manager.records()) if manager is not None and not production_only else ()
             generation = payload.get("generation")
             if not generation:
-                conn.send(build_rep_ok(envelope, canvas_overview(root, packaging=packaging, records=records)))
+                conn.send(build_rep_ok(envelope, canvas_overview(root, packaging=packaging, records=records,
+                                                                 production_only=production_only)))
                 return None
 
             from PySide6.QtCore import QThreadPool
@@ -1773,7 +1796,7 @@ def _dispatch_project(conn, state, envelope):
             def collect():
                 try:
                     overview = canvas_overview(root, packaging=packaging, records=records,
-                                               on_lanes=send_lanes if payload.get("initial") else None)
+                                               production_only=production_only, on_lanes=send_lanes if payload.get("initial") else None)
                     reply = build_rep_ok(envelope, overview)
                 except Exception as exc:
                     _log("project.workspace.canvas failed: %r" % exc)

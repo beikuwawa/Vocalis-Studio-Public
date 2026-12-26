@@ -7,6 +7,7 @@
 #include <QSortFilterProxyModel>
 #include <QString>
 #include <QStringList>
+#include <QTimer>
 #include <QUrl>
 #include <QVariantMap>
 
@@ -175,6 +176,7 @@ class ServiceClient : public QObject {
     return canvas_overview_.value(QStringLiteral("blockers")).toList();
   }
   Q_INVOKABLE void refreshCanvasOverview();
+  Q_INVOKABLE void setCanvasOverviewVisible(bool visible);
   void applyCanvasPreselection(const QVariantMap& lane);
   QString openedWorkflow() const { return opened_workflow_; }
   bool patchProject() const { return opened_config_.value(QStringLiteral("patch_project")).toBool(); }
@@ -381,6 +383,13 @@ class ServiceClient : public QObject {
   void mergeCanvasPreselections(QVariantMap& overview) const;
   QVariantMap canvas_preselections_;  // 仅覆盖本次画布请求发出后已保存的说话人版本
   quint64 canvas_overview_generation_ = 0;
+  QTimer canvas_refresh_;
+  bool canvas_visible_ = false, canvas_busy_ = false;
+  bool canvas_dirty_ = false, canvas_full_ = false;
+  void invalidateProduction();
+  void fetchCanvasOverview();
+  bool currentCanvasProject(const QVariantMap& overview) const;
+  QVariantMap mergeProduction(const QVariantMap& update) const;
   bool location_confirm_visible_ = false;
   QString location_op_, location_path_, location_expected_id_;
   QStringList location_others_;

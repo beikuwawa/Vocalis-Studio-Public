@@ -1,5 +1,6 @@
 #include "app/desk_wave_model.h"
 #include "app/track_gain_output.h"
+#include "app/pcm_wave.h"
 #include <QAudioBuffer>
 #include <QAudioDecoder>
 #include <QCache>
@@ -14,8 +15,6 @@
 #include <QThreadPool>
 #include <QTimer>
 #include <QUrl>
-#include <QWaveDecoder>
-#include <QtEndian>
 #include <algorithm>
 #include <cmath>
 #include <cstring>
@@ -130,32 +129,22 @@ void decode(const QString& path, DeskPcm& pcm, int rate, int channels, qint64 fr
             const std::atomic_bool& cancelled) {
   QFile file(path);
   if (!file.open(QIODevice::ReadOnly)) { pcm.error = file.errorString(); return; }
-  const auto head = file.peek(36);
-  // QWaveDecoder advertises 24-bit source material as decoded PCM16. Only
-  // bypass the decoder for an explicitly PCM16 WAVE format; other containers
-  // and padded/extended formats use Qt's float decoder below.
-  if (head.size() == 36 && head.startsWith("RIFF") && head.mid(8, 8) == "WAVEfmt " &&
-      qFromLittleEndian<quint32>(head.constData()+16) >= 16 &&
-      qFromLittleEndian<quint16>(head.constData()+20) == 1 &&
-      qFromLittleEndian<quint16>(head.constData()+34) == 16) {
-    QWaveDecoder wav(&file);
-    if (wav.open(QIODevice::ReadOnly) && wav.audioFormat().isValid()) {
-      const auto format = wav.audioFormat();
-      const auto size = wav.size();
-      if (size <= 0 || size > file.size() - file.pos() || size % format.bytesPerFrame()) {
-        pcm.error = QObject::tr("WAV 数据区不完整。"); return;
+  PcmWave wave;
+  const auto kind = wave.open(file);
+  if (kind == PcmWave::Invalid) { pcm.error = QObject::tr("WAV 数据区不完整。"); return; }
+  if (kind == PcmWave::Integer) {
+    pcm.format = wave.output;
+    pcm.samples.resize(wave.size / wave.width);
+    for (qint64 offset = 0; offset < wave.size && !cancelled.load(); ) {
+      const qint64 count = std::min<qint64>(wave.size - offset, 16384 * wave.stride());
+      const auto buffer = file.read(count);
+      if (buffer.size() != count) {
+        pcm.error = QObject::tr("读取 WAV 采样失败。"); return;
       }
-      pcm.samples.reserve(size / format.bytesPerSample());
-      for (qint64 remaining = size; remaining > 0 && !cancelled.load(); ) {
-        const qint64 count = std::min<qint64>(remaining, 16384 * format.bytesPerFrame());
-        const auto buffer = file.read(count);
-        if (buffer.size() != count || !appendPcm(pcm, format, buffer.constData(), buffer.size())) {
-          pcm.error = QObject::tr("读取 WAV 采样失败。"); return;
-        }
-        remaining -= count;
-      }
-      return;
+      wave.preview(buffer.constData(), count / wave.width, pcm.samples.data() + offset / wave.width);
+      offset += count;
     }
+    return;
   }
   file.close();
   QAudioDecoder decoder;

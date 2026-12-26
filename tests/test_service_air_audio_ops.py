@@ -14,7 +14,7 @@ from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import patch
 
-from voicepack_backend import air_voicepack as air
+from voicepack_backend import air_voicepack as air, audio_state
 from voicepack_backend.app_settings import AppSettingsStore
 from voicepack_backend.audio_tracks import get_track
 from voicepack_backend.export_settings import ExportSettingsStore, export_directory
@@ -175,24 +175,25 @@ class AirAudioAdapterTests(unittest.TestCase):
         self.assertEqual(pending["audio_path"], "")
         self.assertEqual(pending["peaks"], {})
 
+    @staticmethod
+    def air_snapshot(project):
+        return air.air_lyrics_path(project).read_bytes(), audio_state.read_index(project, "air")
+
     def test_stale_language_digest_rejects_import_without_replacing_source(self):
         snapshot, key = self.initialized()
         payload = self.request(item_id=key, path=str(self.source), expected_revision=snapshot["revision"])
         self.adapter.audio_import(payload)
-        before = project_record(self.project, air.STORE_NAME).read_bytes()
+        before = self.air_snapshot(self.project)
         with self.assertRaises(ProjectOpsError) as raised:
             self.adapter.audio_import(payload)
         self.assertEqual(raised.exception.code, "air_revision_stale")
-        self.assertEqual(project_record(self.project, air.STORE_NAME).read_bytes(), before)
+        self.assertEqual(self.air_snapshot(self.project), before)
         self.assertEqual(len(self.coordinator.prepares), 1)
 
     def test_sqlite_audio_get_uses_only_one_language_slot_and_its_snapshot_revision(self):
-        from voicepack_backend import audio_state
-        from voicepack_backend.audio_state_migration import migrate
-
         _, key, item, _ = self.ready("jp")
         self.initialized("en")
-        migrate(self.project)
+        self.assertTrue(audio_state.enabled(self.project))
         snapshots = {code: self.air_ops.store_get(self.request(code)) for code in ("jp", "en")}
         for language, snapshot in snapshots.items():
             with patch.object(audio_state, "read_index", wraps=audio_state.read_index) as reads:
@@ -250,6 +251,35 @@ class AirAudioAdapterTests(unittest.TestCase):
         self.assertEqual(target.read_bytes(), previous, "boundary recording is not a real publication")
         self.assertEqual(self.coordinator.prepares, [])
 
+    def test_skip_avoids_preparation_and_stale_overwrite_requires_new_confirmation(self):
+        _snapshot, key, item, _track = self.ready()
+        settings, _ = ExportSettingsStore(self.project).load()
+        folder = export_directory(self.project, self.config, settings, language="zh", air=True)
+        target = pcm(folder / item["filename"], value=700)
+        request = self.request(item_ids=[key])
+        with patch("voicepack_backend.audio_io.file_hash", side_effect=AssertionError("existing WAV read")), \
+             patch("voicepack_service.track_delivery_preparation.await_current", side_effect=AssertionError("DSP")):
+            initial = self.adapter.export_preview(request)
+            conflict = self.adapter.export_start(request)
+            self.assertEqual(initial["target_token"], conflict["target_token"])
+            skipped = self.adapter.export_start(dict(request, skip_existing=True))
+            self.assertFalse(skipped["started"])
+            self.assertEqual([skipped[k] for k in ("added", "overwritten", "skipped", "failures")], [0, 0, 1, 0])
+            replacement = pcm(self.root / "replacement.wav", value=950)
+            replacement_bytes = replacement.read_bytes()
+            os.utime(replacement, ns=(target.stat().st_atime_ns, target.stat().st_mtime_ns))
+            replacement.replace(target)
+            with self.assertRaises(ProjectOpsError) as changed:
+                self.adapter.export_start(dict(request, overwrite=True, target_token=initial["target_token"]))
+            self.assertEqual(changed.exception.code, "land_export_failed")
+        self.assertEqual(self.coordinator.publications, [])
+        self.assertEqual(target.read_bytes(), replacement_bytes)
+        refreshed = self.adapter.export_preview(request)
+        self.assertNotEqual(refreshed["target_token"], initial["target_token"])
+        started = self.adapter.export_start(dict(request, overwrite=True, target_token=refreshed["target_token"]))
+        self.assertTrue(started["started"])
+        self.assertEqual(self.coordinator.publications[0]["expected_targets"], {str(target): file_hash(target)})
+
     def test_late_events_and_cancel_keep_frozen_language_and_project(self):
         _snapshot, key, item, _track = self.ready("zh")
         first = self.adapter.export_start(self.request("zh", item_ids=[key]))
@@ -303,12 +333,12 @@ class AirAudioAdapterTests(unittest.TestCase):
 
     def test_generate_freezes_one_slot_and_rejects_stale_empty_or_unconfirmed_replace(self):
         project, _config, payload, snapshot, key, calls, factory = self.generation_boundary()
-        original = project_record(project, air.STORE_NAME).read_bytes()
+        original = self.air_snapshot(project)
         result = self.adapter.handle("air.audio.generate", {**payload, "item_id": key,
             "expected_revision": snapshot["revision"]})
         self.assertEqual(len(calls), 1)
         self.assertEqual(result["revision"], snapshot["revision"])
-        self.assertEqual(project_record(project, air.STORE_NAME).read_bytes(), original)
+        self.assertEqual(self.air_snapshot(project), original)
         task_id, request = calls[0]
         self.assertEqual(result["task_id"], task_id)
         self.assertEqual(request.parameters["air_context"]["language"], "en")

@@ -10,10 +10,12 @@ from pathlib import Path
 from unittest.mock import patch
 
 from tests import test_audio_export_processing as fixtures
+from tests.test_audio_preparation import measured_peak
 from voicepack_backend import audio_tracks as tracks
 from voicepack_backend.audio_export import export_record_is_current, get_export_record
 from voicepack_backend.audio_preparation import prepare_audio_items, get_prepared_record
 from voicepack_backend.audio_processing import pcm16_info
+from voicepack_backend.export_settings import ExportSettingsStore
 from voicepack_backend.storage import file_hash, read_json, write_json
 
 
@@ -29,6 +31,10 @@ class ImmutableAudioTrackTests(unittest.TestCase):
         self.addCleanup(self.case.doCleanups)
         self.project, self.ffmpeg = self.case.project, self.case.ffmpeg
         self.settings = copy.deepcopy(self.case.settings)
+        # The fixture requests source rate. A project without saved settings
+        # would prepare a 48 kHz delivery for this 32 kHz clip instead.
+        self.preferences = ExportSettingsStore(self.project)
+        self.revision = self.preferences.save(self.settings, 0)
         self.item = copy.deepcopy(self.case.items[0])
         result = prepare_audio_items([self.item], project_path=self.project, project_id="p1",
             speaker_id="speaker1", task_id="task1", settings=self.settings, ffmpeg_path=self.ffmpeg)
@@ -49,8 +55,8 @@ class ImmutableAudioTrackTests(unittest.TestCase):
         prepared = get_prepared_record(self.project, self.item)
         self.assertEqual(self.base_sha, prepared["export_sha256"])
         self.assertEqual(Path(self.track["base_audio_path"]).read_bytes(), Path(prepared["audio_path"]).read_bytes())
-        write_json(self.project / "export_settings.json", {"settings": dict(self.settings,
-            target_lufs=-20., sample_rate=16000, channels=2)})
+        self.preferences.save(dict(self.settings,
+            target_lufs=-20., sample_rate=16000, channels=2), self.revision)
         Path(prepared["audio_path"]).write_bytes(b"corrupted expendable cache")
         with patch("voicepack_backend.audio_processing.processing_identity", return_value={"algorithm_id": "future"}), \
                 patch("voicepack_backend.audio_processing.component_identity", side_effect=AssertionError("component comparison")):
@@ -88,17 +94,18 @@ class ImmutableAudioTrackTests(unittest.TestCase):
         self.assertFalse(tracks.track_record_is_current(current, changed))
         self.assertEqual(self.publish(track=self.track)["stats"]["exported"], 0)
 
-    def test_same_spec_delivery_is_exact_and_lufs_is_diagnostic_after_short_crop(self):
+    def test_same_spec_delivery_copies_short_crop_without_remeasurement(self):
         current = tracks.commit_track_edit(self.project, self.item, self.track, "keep", (100, 2100))
         with patch("voicepack_backend.audio_processing.process_audio", side_effect=AssertionError("DSP")), \
-                patch("voicepack_backend.manual_audio_processing.process_manual_audio", side_effect=AssertionError("manual DSP")):
+                patch("voicepack_backend.manual_audio_processing.process_manual_audio", side_effect=AssertionError("manual DSP")), \
+                patch("subprocess.Popen", side_effect=AssertionError("unexpected scan")):
             result = self.publish(current)
         self.assertEqual(result["stats"]["exported"], 1, result["failures"])
         output = result["items"][0]
         self.assertEqual(file_hash(output["audio_path"]), current["export_sha256"])
         self.assertTrue(output["reused_clip_bytes"])
-        self.assertTrue(output["measurement"]["loudness_diagnostic_only"])
-        self.assertIsNone(output["measurement"]["integrated_lufs"])
+        self.assertEqual(output["measurement"], {})
+        self.assertEqual(output["clip_specification"]["frames"], 2000)
         changed_sound = dict(self.settings, target_lufs=-25., max_true_peak_dbtp=-9., loudness_enabled=True)
         self.assertTrue(export_record_is_current(output, self.item, changed_sound, verify_file=True))
         self.assertFalse(export_record_is_current(output, self.item, dict(changed_sound, channels=2)))
@@ -107,11 +114,19 @@ class ImmutableAudioTrackTests(unittest.TestCase):
 
     def test_real_format_conversion_changes_layout_only_and_backup_reuses_transaction(self):
         delivery = dict(self.settings, sample_rate=22050, channels=2, target_lufs=-25.)
+        self.preferences.save(delivery, self.revision)
         with patch("voicepack_backend.audio_processing.process_audio", side_effect=AssertionError("DSP")), \
                 patch("voicepack_backend.manual_audio_processing.process_manual_audio", side_effect=AssertionError("manual DSP")):
+            stale = self.publish(settings=delivery)
+            self.assertEqual(stale["stats"]["exported"], 0)
+            self.assertIn("最新在轨 WAV 尚未就绪", stale["failures"][0]["error"])
+            self.assertIsNone(get_export_record(self.project, self.item))
+            prepared = tracks.ensure_track_delivery(self.project, self.item, self.track, delivery, self.ffmpeg)
+            self.assertTrue(tracks.delivery_ready(prepared, delivery))
             result = self.publish(settings=delivery)
             self.assertEqual(result["stats"]["exported"], 1, result["failures"])
             first = result["items"][0]
+            self.assertEqual(file_hash(first["audio_path"]), file_hash(prepared["delivery_path"]))
             info = pcm16_info(first["audio_path"])
             self.assertEqual((info["sample_rate"], info["channels"], info["sample_width"]), (22050, 2, 2))
             repeated = self.publish(settings=delivery, replace_existing=True,
@@ -121,19 +136,33 @@ class ImmutableAudioTrackTests(unittest.TestCase):
         self.assertEqual(file_hash(self.track["base_audio_path"]), self.base_sha)
         self.assertEqual(file_hash(self.item["audio_path"]), self.raw_sha)
 
-    def test_peak_exceeded_is_structured_nonremediable_and_uses_frozen_ceiling(self):
-        scanned = {"true_peak_dbtp": -.5, "integrated_lufs": -5., "final": {}, "crosscheck": {}}
-        with patch("voicepack_backend.manual_audio_processing._scan", return_value=scanned):
-            result = self.publish(settings=dict(self.settings, max_true_peak_dbtp=0.))
-        self.assertEqual(result["stats"]["exported"], 0)
-        failure = result["failures"][0]
-        self.assertEqual(failure["category"], "track_peak_exceeded")
-        self.assertFalse(failure["remediable"])
-        self.assertEqual(failure["actual_true_peak_dbtp"], -.5)
-        self.assertEqual(failure["max_true_peak_dbtp"], -1.)
-        self.assertEqual(failure["native_specification"], self.track["clip_specification"])
-        self.assertFalse((self.case.destination / self.item["filename"]).exists())
-        self.assertIsNone(get_export_record(self.project, self.item))
+    def test_intake_peak_ceiling_does_not_limit_explicit_track_gain_at_delivery(self):
+        self.item = self.case.items[1]
+        self.settings.update(loudness_enabled=True, max_true_peak_dbtp=-9.)
+        self.preferences.save(self.settings, self.revision)
+        prepared = prepare_audio_items([self.item], project_path=self.project, project_id="p1",
+            speaker_id="speaker1", task_id="task1", settings=self.settings, ffmpeg_path=self.ffmpeg)
+        self.assertEqual(prepared["stats"]["ready"], 1, prepared["failures"])
+        ready = prepared["items"][0]
+        peak = measured_peak(self.ffmpeg, ready["audio_path"])
+        self.assertEqual(peak, ready["measurement"]["true_peak_dbtp"])
+        self.assertLessEqual(peak, -9.)
+        gained = tracks.set_track_gain(self.project, self.item, ready["base_id"], 6.,
+            expected_edit_revision=ready["edit_revision"], return_record=True)
+        self.assertEqual(gained["delivery_specification"]["gain_db"], 6.)
+        cached = Path(gained["delivery_path"]).read_bytes()
+        with patch("subprocess.Popen", side_effect=AssertionError("unexpected processing or scan")):
+            result = self.publish(gained)
+        self.assertEqual(result["stats"]["exported"], 1, result["failures"])
+        output = result["items"][0]
+        self.assertEqual(Path(output["audio_path"]).read_bytes(), cached)
+        self.assertEqual(output["measurement"], {})
+        self.assertEqual(output["settings"]["max_true_peak_dbtp"], -9.)
+        final_peak = measured_peak(self.ffmpeg, output["audio_path"])
+        self.assertGreater(final_peak, -9.)
+        self.assertAlmostEqual(final_peak - peak, 6., delta=.03)
+        self.assertEqual(file_hash(ready["base_audio_path"]), ready["base_sha256"])
+        self.assertEqual(get_export_record(self.project, self.item), output)
 
     def test_registration_failure_rolls_back_the_previous_public_file(self):
         first = self.publish()["items"][0]
@@ -143,6 +172,7 @@ class ImmutableAudioTrackTests(unittest.TestCase):
             result = self.publish(current, replace_existing=True,
                 expected_targets={first["audio_path"]: first["export_sha256"]})
         self.assertEqual(result["stats"]["exported"], 0)
+        self.assertIn("registry failure", result["failures"][0]["error"])
         self.assertEqual(Path(first["audio_path"]).read_bytes(), prior)
         self.assertEqual(get_export_record(self.project, self.item), first)
 

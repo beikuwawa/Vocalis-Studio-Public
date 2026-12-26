@@ -10,6 +10,7 @@ import wave
 from . import air_voicepack as air, audio_tracks, fmod, land_voicepack as land, product_context
 from .audio_export import item_export_key
 from .export_settings import ExportSettingsStore, export_directory, resolve_export_root
+from .pcm_wav import WIDTHS
 from .project_access import project_writer
 from .project_paths import processing_path, read_project_descriptor
 from .storage import publish_new_directory
@@ -83,17 +84,19 @@ def _placeholder(project, settings):
     # A placeholder has no source rate; use the same default as LandOps.audio_silence.
     rate, channels = settings["sample_rate"] or 48000, settings["channels"]
     folder = processing_path(project, "cache") / "update_silence"
-    path = folder / f"100ms_{rate}_{channels}.wav"
+    width = WIDTHS[settings["encoding"]]
+    suffix = "" if width == 2 else f"_{width * 8}"
+    path = folder / f"100ms_{rate}_{channels}{suffix}.wav"
     if not path.exists():
         folder.mkdir(parents=True, exist_ok=True)
         with TemporaryDirectory(dir=folder) as temp:
             staged = Path(temp) / path.name
             with wave.open(str(staged), "wb") as audio:
-                audio.setparams((channels, 2, rate, rate // 10, "NONE", "not compressed"))
-                audio.writeframes(bytes(2 * channels * (rate // 10)))
+                audio.setparams((channels, width, rate, rate // 10, "NONE", "not compressed"))
+                audio.writeframes(bytes(width * channels * (rate // 10)))
             staged.replace(path)
     info = land.intentional_silence_info(path, expected_duration=.1)
-    if info["sample_rate"] != rate or info["channels"] != channels:
+    if info["sample_rate"] != rate or info["channels"] != channels or info["sample_width"] != width:
         raise ValueError(f"占位音频规格已变更：{path}")
     return str(path)
 
@@ -195,7 +198,7 @@ def _copy_audio(source, target, settings, cancelled, scratch):
     if converted:
         from .audio_processing import _run
         args = ["-v", "error", "-xerror", "-protocol_whitelist", "file", "-i", str(source),
-                "-vn", "-ac", str(settings["channels"]), "-c:a", "pcm_s16le"]
+                "-vn", "-ac", str(settings["channels"]), "-c:a", settings["encoding"]]
         if settings["sample_rate"]:
             args += ["-ar", str(settings["sample_rate"])]
         _run(get_tool_paths().export_ffmpeg, args + [str(target)], scratch, "update_pcm", cancelled)
@@ -262,6 +265,6 @@ def publish(project, category, language, rows, audio_dir, fspro, cancelled=None)
     store.save(settings, revision)
     message = f"已另存 {len(paths)} 条，含 {silence_count} 条静音占位。"
     if converted:
-        message += f"已将 {len(converted)} 条非兼容音频适配为 PCM16，未重新统一响度。"
+        message += f"已将 {len(converted)} 条非兼容音频适配为整数 PCM WAV，未重新统一响度。"
     return {"directory": str(root), "copied": len(paths) - len(converted), "converted": len(converted),
             "converted_names": converted, "silence": silence_count, "platform": platform, "message": message}

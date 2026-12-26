@@ -10,7 +10,7 @@ from tests.audio_track_fixtures import track_record_fixture
 from tests import test_manual_export_integration as integration
 from voicepack_ui import air_workspace, audio_workspace
 from voicepack_ui.air_waveform import native_track_timeline, WaveformEditor
-from voicepack_ui.audio_playback_source import resolve_playback_source
+from voicepack_ui.audio_playback_source import delivery_record_is_current, resolve_playback_source
 from voicepack_ui.export_controls import ExportPlaybackControls
 
 
@@ -39,8 +39,16 @@ class ImmutableTrackUiTests(unittest.TestCase):
                 coordinator.load_track.assert_called_once()
                 coordinator.ensure_prepared.assert_not_called()
                 page._prepared_record.return_value = self.fixture.manual_record(item)
-                self.assertEqual(workspace._prepare_preview(page, item), 'format')
-                coordinator.prepare_delivery.assert_called_once()
+                if kind == 'air':
+                    workspace._set_playback_source(page, 'preview')
+                    self.assertEqual(list(page._playback_modes.values()), ['prepared'])
+                    page._bind_playback.assert_called_once_with(row)
+                    page._load_visible_waves.assert_called_once_with()
+                    page._prepare_preview.assert_not_called()
+                    coordinator.prepare_delivery.assert_not_called()
+                else:
+                    self.assertEqual(workspace._prepare_preview(page, item), 'format')
+                    coordinator.prepare_delivery.assert_called_once()
                 coordinator.ensure_prepared.assert_not_called()
 
     def test_future_sound_settings_do_not_schedule_preparation(self):
@@ -122,20 +130,23 @@ class ImmutableTrackUiTests(unittest.TestCase):
                 page.open_manual_export.assert_not_called()
                 page._ensure_prepared.assert_not_called()
 
-    def test_preview_requires_current_clip_and_only_format_identity(self):
+    def test_delivery_identity_rejects_stale_format_or_edit_but_keeps_native_clip(self):
         _, _, item = self.fixture.page('air')
         track = self.fixture.manual_record(item)
         preview = dict(track, source_track_sha256=track['export_sha256'],
             delivery_specification={'sample_rate': 48000, 'channels': 1})
         changed_sound = dict(self.fixture.settings, target_lufs=-18, max_true_peak_dbtp=-8)
-        result = resolve_playback_source('preview', item, changed_sound, track, preview_record=preview)
-        self.assertEqual(result['path'], preview['audio_path'])
-        result = resolve_playback_source('preview', item, dict(changed_sound, sample_rate=16000), track,
-            preview_record=preview)
-        self.assertIsNone(result['path'])
-        result = resolve_playback_source('preview', item, self.fixture.settings, dict(track, edit_revision=1),
-            preview_record=preview)
-        self.assertIsNone(result['path'])
+        self.assertTrue(delivery_record_is_current(preview, track, changed_sound))
+        for settings, current in ((dict(changed_sound, sample_rate=16000), track),
+                                  (self.fixture.settings, dict(track, edit_revision=1))):
+            with self.subTest(rate=settings['sample_rate'], revision=current['edit_revision']):
+                self.assertFalse(delivery_record_is_current(preview, current, settings))
+                result = resolve_playback_source('preview', item, settings, current,
+                    export_record=preview, preview_record=preview)
+                self.assertEqual(result['role'], 'prepared')
+                self.assertEqual(result['path'], current['audio_path'])
+                self.assertEqual(result['edit_revision'], current['edit_revision'])
+                self.assertIn('旧导出版本待更新', result['message'])
 
     def test_native_peak_choice_retries_delivery_without_saving_sound_settings(self):
         for kind in ('air', 'audio'):

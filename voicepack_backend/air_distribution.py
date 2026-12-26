@@ -23,6 +23,7 @@ from .air_distribution_rules import build_distribution_sets, confirmed_air_scope
 from .air_voicepack import ENABLED_LANGUAGES, load_air_store
 from .audio_export import read_export_records, item_export_key, export_record_is_current, _publication_lock
 from .export_settings import ExportSettingsStore, export_directory
+from .pcm_wav import WIDTHS, wav_stream_structure
 from .project_access import project_writer
 from .project_paths import project_identity, project_layout, project_record
 from .storage import read_json, write_json, file_hash, object_hash, utc_now, publish_new_directory
@@ -90,7 +91,7 @@ def _observed_hash(path, cache=None):
 def _observed_audio(path, cache=None):
     path = Path(path)
     digest, before = _observed_hash(path, cache)
-    key = ('air_distribution.pcm16', str(path.absolute()), before)
+    key = ('air_distribution.pcm', str(path.absolute()), before)
     specification = _cache_get(cache, key)
     if specification is None:
         specification = _audio_info(path)
@@ -106,11 +107,12 @@ def _directory_product(path, cache):
     _no_links(path)
     info = wav_header(path, details=True)
     if not supports_finished_pcm(info):
-        raise AirDistributionError('正式成品须为 8～192 kHz 单声道或双声道 PCM16 WAV：' + path.name)
+        raise AirDistributionError('正式成品须为 8～192 kHz 单声道或双声道整数 PCM16 / PCM24 / PCM32 WAV：' + path.name)
     digest, fingerprint = _observed_hash(path, cache)
     if fingerprint != info['fingerprint']:
         raise AirDistributionError('成品在核对期间改变：' + str(path))
-    spec = dict(format='wav', encoding='pcm_s16le', sample_width=2, sample_rate=info['sample_rate'],
+    width = info['bits'] // 8
+    spec = dict(format='wav', encoding=f"pcm_s{info['bits']}le", sample_width=width, sample_rate=info['sample_rate'],
                 channels=info['channels'], frames=info['frames'], duration=info['frames'] / info['sample_rate'])
     return digest, spec, fingerprint
 
@@ -161,25 +163,21 @@ def _regular(path):
 def _audio_info(path):
     """Decode the complete final WAV; no FFmpeg, filters, resampling or gain."""
     _regular(path)
-    with wave.open(str(path), 'rb') as handle:
-        if handle.getcomptype() != 'NONE' or handle.getsampwidth() != 2:
-            raise AirDistributionError('正式成品不是WAV／PCM16：' + path.name)
-        rate, channels, frames = handle.getframerate(), handle.getnchannels(), handle.getnframes()
-        if rate <= 0 or channels not in (1, 2) or frames <= 0:
-            raise AirDistributionError('正式成品规格或时长无效：' + path.name)
-        count, signal = 0, False
-        while True:
-            data = handle.readframes(65536)
+    with Path(path).open('rb') as handle:
+        info, (offset, remaining) = wav_stream_structure(handle, os.fstat(handle.fileno()).st_size)
+        if info['encoding'] not in WIDTHS or info['channels'] not in (1, 2):
+            raise AirDistributionError('正式成品须为单声道或双声道整数 PCM16 / PCM24 / PCM32 WAV：' + path.name)
+        handle.seek(offset)
+        signal = False
+        while remaining:
+            data = handle.read(min(remaining, 262144))
             if not data:
-                break
-            count += len(data)
+                raise AirDistributionError('正式成品解码不完整：' + path.name)
+            remaining -= len(data)
             signal = signal or any(data)
-        if count != frames * channels * 2:
-            raise AirDistributionError('正式成品解码不完整：' + path.name)
         if not signal:
             raise AirDistributionError('正式成品全静音：' + path.name)
-    return dict(format='wav', encoding='pcm_s16le', sample_width=2,
-                sample_rate=rate, channels=channels, frames=frames, duration=frames / rate)
+    return dict(format='wav', **info)
 
 
 def _snapshots(project, *, include_packaging=False, directory_authority=False):
@@ -393,7 +391,7 @@ def audit_air_distribution(project_path, language=None, *, cancelled=None,
                 if actual != record.get('export_sha256'):
                     raise AirDistributionError('正式成品SHA与登记不一致。')
                 declared = record.get('delivery_specification') or record
-                for field in ('sample_rate', 'channels'):
+                for field in ('sample_rate', 'channels', 'sample_width', 'encoding'):
                     if declared.get(field) is not None and declared[field] != specification[field]:
                         raise AirDistributionError('正式成品规格与登记不一致：' + field)
                 row.update(status='ready', path=str(path), sha256=actual,

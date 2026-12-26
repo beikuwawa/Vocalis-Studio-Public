@@ -92,11 +92,10 @@ Item {
         detail.open()
     }
     function refresh() {
-        if (visible && Shell.client.openedPath) Shell.client.refreshCanvasOverview()
+        if (Shell.client.openedPath) Shell.client.refreshCanvasOverview()
     }
     onVisibleChanged: {
         if (!visible && detail.visible) detail.close()
-        if (visible && Shell.pack.hasProject) Qt.callLater(refresh)
     }
     Connections {
         target: Shell.infer

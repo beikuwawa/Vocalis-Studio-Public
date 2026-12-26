@@ -18,17 +18,28 @@ Item {
     readonly property bool completionVisible: visible && (listVisible || voiceProjectsVisible || overviewVisible) && Window.window !== null && Window.window.visible
     function refreshCompletionWatch() {
         const workflow = listVisible ? "" : Shell.workspaceWorkflow
-        if (completionVisible) Shell.client.watchRecentCompletion("workspace-recent", 12, workflow)
-        else Shell.client.stopRecentCompletion("workspace-recent")
+        if (completionVisible) {
+            if (overviewVisible) Shell.client.watchRecentCompletion("workspace-overview", 1, workflow)
+            else Shell.client.watchRecentCompletion("workspace-recent", 12, workflow)
+        } else {
+            Shell.client.stopRecentCompletion("workspace-recent")
+            Shell.client.stopRecentCompletion("workspace-overview")
+        }
     }
     onCompletionVisibleChanged: refreshCompletionWatch()
     onToolsWorkflowChanged: refreshCompletionWatch()
-    onListVisibleChanged: {
+    onListVisibleChanged: refreshCompletionWatch()
+    Component.onCompleted: {
         refreshCompletionWatch()
-        refreshReadOnlyProjection()
+        Shell.setCanvasActive(canvasActive)
+        Shell.client.setCanvasOverviewVisible(projectionVisible)
     }
-    Component.onCompleted: { refreshCompletionWatch(); Shell.setCanvasActive(canvasActive) }
-    Component.onDestruction: { Shell.setCanvasActive(false); Shell.client.stopRecentCompletion("workspace-recent") }
+    Component.onDestruction: {
+        Shell.client.setCanvasOverviewVisible(false)
+        Shell.setCanvasActive(false)
+        Shell.client.stopRecentCompletion("workspace-recent")
+        Shell.client.stopRecentCompletion("workspace-overview")
+    }
     property string removalPath: ""
     property string removalId: ""
     property string removalName: ""
@@ -43,8 +54,6 @@ Item {
     onCanvasActiveChanged: {
         if (canvasActive && Shell.client.patchProject) overviewMode = 0
         Shell.setCanvasActive(canvasActive)
-        // 从制作或打包页返回单套，接回离开期间的项目状态。切换单套页签本身不发起检查。
-        if (canvasActive && overviewMode === 1) refreshReadOnlyProjection()
     }
     readonly property Item listFlick: toolsWorkflow && toolsLanding.item
                                       ? toolsLanding.item.projectFlick : projectTableList.view
@@ -86,12 +95,13 @@ Item {
     readonly property var canvas: Shell.client.canvasOverview
     readonly property var lanes: canvas && canvas.lanes ? canvas.lanes : []
     readonly property bool canvasReady: !!(canvas && canvas.available)
-    readonly property var openedCompletion: Shell.client.openedCompletion
-    // 单套概览 / 列表详情都要读 project.workspace.canvas 只读聚合
-    function refreshReadOnlyProjection() {
-        if (Shell.client.openedPath === "") return
-        if (overviewVisible || listVisible) Shell.client.refreshCanvasOverview()
-    }
+    readonly property var openedProduction: canvasReady && canvas.production ? canvas.production : ({})
+    // Workflow and audit share one visible projection. A hidden workspace does
+    // not collect project statistics, even if its loader is still instantiated.
+    readonly property bool projectionVisible: completionVisible && Shell.client.openedPath !== ""
+        && (overviewVisible || (listVisible && selectedEntry.path === Shell.client.openedPath
+                                && selectedEntry.projectId === Shell.client.openedProjectId))
+    onProjectionVisibleChanged: Shell.client.setCanvasOverviewVisible(projectionVisible)
     readonly property int speakerRowCount: Math.max(lanes.length, Shell.client.openedSpeakers.length)
 
     // blockersDemoCount >= 0 仅给 blockersdemo 演示注入；生产路径永不设置
@@ -481,11 +491,11 @@ Item {
         return "—"
     }
     function completionTotalSlots() {
-        const total = openedCompletion ? openedCompletion.total : null
+        const total = openedProduction.total
         return (total === null || total === undefined) ? -1 : Number(total)
     }
     function completionDoneSlots() {
-        const done = openedCompletion ? openedCompletion.completed_count : null
+        const done = openedProduction.count
         return (done === null || done === undefined) ? -1 : Number(done)
     }
     function completionRatio() {
@@ -511,7 +521,7 @@ Item {
         return done >= total ? "done" : "active"
     }
     function laneProduction(lane) {
-        const station = laneStation(lane, "production")
+        const station = lane && lane.production ? lane.production : laneStation(lane, "production")
         if (!station) return { count: -1, total: -1, ratio: 0 }
         const count = hasCount(station) ? Number(station.count) : -1
         const total = hasTotal(station) ? Number(station.total) : -1
@@ -529,7 +539,7 @@ Item {
         rowMenu.popup()
     }
     onOverviewVisibleChanged: {
-        workspace.refreshReadOnlyProjection()
+        refreshCompletionWatch()
         if (overviewVisible && shutterPhase === "waitingOpen") {
             revealFocus = overviewLoader.item ? overviewLoader.item.continueButton : null
             beginReveal()
@@ -545,7 +555,7 @@ Item {
         }
         function onProjectOpened() {
             if (Shell.client.openedWorkflow === "gsv") workspace.overviewMode = 0
-            workspace.refreshReadOnlyProjection()
+            Shell.client.refreshCanvasOverview()
         }
         function onProjectLocationSelectionRequested() { workspace.beginReveal() }
         function onProjectLocationConfirmationRequested() { workspace.beginReveal() }
@@ -2764,8 +2774,9 @@ Item {
                             WCard {
                                 objectName: "workspaceSpeakersCard"
                                 title: I18n.text("project.workspace.speakers")
-                                rightText: I18n.text("project.workspace.per_speaker_total",
-                                                     {total: workspace.fmtCount(workspace.completionTotalSlots())})
+                                rightText: workspace.speakerRowCount === 1
+                                           ? I18n.text("project.workspace.per_speaker_total",
+                                                       {total: workspace.fmtCount(workspace.completionTotalSlots())}) : ""
                                 Layout.fillWidth: true
                                 // .card-b 26 内边距 + 每行 18 + 行距 8；按真实说话人数量收高，不摆空行
                                 Layout.preferredHeight: 38 + 1 + 26

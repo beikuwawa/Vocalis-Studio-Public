@@ -164,7 +164,8 @@ class CompletedCurrentTrackServiceTests(unittest.TestCase):
         self.assertIsNone(track["measurement"]["target_met"])
         self.assertTrue(any(op == "land.audio.changed" and value["item_id"] == key for op, value in self.events))
         ops.completion_stop(selected)
-        self.assertFalse(owner._completion_monitor.watcher.files())
+        self.assertFalse(owner._completion_monitor.file_watcher.files())
+        self.assertFalse(owner._completion_monitor.directory_watcher.directories())
 
     def test_blocked_selection_unknown_scope_and_single_failed_fingerprint_retry(self):
         ops, owner, project, _config, key, target, payload = self.context("land", "gsv")
@@ -431,7 +432,8 @@ class CompletedCurrentTrackServiceTests(unittest.TestCase):
         final = partition()
         self.assertFalse(any(final["items"][i].get("current_audio") for i in (key, other)))
         ops.completion_stop(watch)
-        self.assertFalse(owner._completion_monitor.watcher.files())
+        self.assertFalse(owner._completion_monitor.file_watcher.files())
+        self.assertFalse(owner._completion_monitor.directory_watcher.directories())
 
     def test_old_watch_can_stop_after_project_switch_and_late_load_does_not_apply(self):
         ops, owner, _project, _config, _key, _target, payload = self.context()

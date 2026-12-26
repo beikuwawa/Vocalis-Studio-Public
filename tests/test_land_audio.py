@@ -12,6 +12,7 @@ from voicepack_backend import land_audio, land_voicepack as land
 from voicepack_backend import audio_preparation as preparation, audio_tracks as tracks
 from voicepack_backend.audio_export import AudioExportCancelled, item_export_key
 from voicepack_backend.audio_processing import component_identity, pcm16_info, processing_identity, processing_settings, settings_hash
+from voicepack_backend.export_settings import ExportSettingsStore
 from voicepack_backend.project_paths import processing_path
 from voicepack_backend.storage import file_hash, utc_now, write_json
 
@@ -55,15 +56,18 @@ class LandLockedAudioTests(unittest.TestCase):
         destination.mkdir()
         original = wav(destination / self.store["items"][self.first]["filename"], seconds=.2, value=1000)
         original_sha = file_hash(original)
-        item = self.register("external", source=original)
-        with self.no_dsp():
-            result = export_audio_items([item], destination, project_path=self.project,
-                project_id=self.project_id, speaker_id=self.speaker, task_id=item["task_id"],
-                settings=self.settings, ffmpeg_path=self.ffmpeg, track_records={},
-                replace_existing=True, expected_targets={str(original): original_sha})
-        self.assertEqual(result["stats"]["exported"], 0)
-        self.assertIn("原始参考音频", result["failures"][0]["error"])
-        self.assertEqual(file_hash(original), original_sha)
+        self.settings.update(loudness_enabled=False)
+        ExportSettingsStore(self.project).save(self.settings, 0)
+        item, track = self.donor(original)
+        for direct in (False, True):
+            with self.subTest(direct=direct), self.no_dsp():
+                result = export_audio_items([item], destination, project_path=self.project,
+                    project_id=self.project_id, speaker_id=self.speaker, task_id=item["task_id"],
+                    settings=self.settings, ffmpeg_path=self.ffmpeg, track_records={item["item_id"]: track},
+                    direct_track_export=direct, replace_existing=True, expected_targets={str(original): original_sha})
+                self.assertEqual(result["stats"]["exported"], 0)
+                self.assertIn("原始参考音频", result["failures"][0]["error"])
+                self.assertEqual(file_hash(original), original_sha)
 
     def no_dsp(self):
         stack = ExitStack()
@@ -73,13 +77,13 @@ class LandLockedAudioTests(unittest.TestCase):
             stack.enter_context(patch(name, side_effect=AssertionError("unexpected DSP or measurement")))
         return stack
 
-    def donor(self):
+    def donor(self, source=None):
         """Fixture for the existing loudness-disabled ready-record contract.
 
         Real files, source registry, reserve/register/seal are used; no fabricated
         finite loudness or FFmpeg result. This only supplies a prior locked sound.
         """
-        item = self.register("external", self.audible)
+        item = self.register("external", source or self.audible)
         info = pcm16_info(item["audio_path"])
         settings = processing_settings(dict(self.settings, loudness_enabled=False))
         token = uuid.uuid4().hex

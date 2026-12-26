@@ -5,7 +5,7 @@ import re
 
 from .audio_io import file_hash
 from .audio_processing import (AudioProcessingFailure, _filter, _loudnorm_values,
-                               _run, _timeline_filter, pcm16_info)
+                               _run, _timeline_filter, pcm_info)
 from .storage import write_json
 
 
@@ -56,12 +56,15 @@ def _measure(path, info, ffmpeg, work, name, settings, cancelled):
 
 
 def _limited_render(prepared, out, gain, linear_ceiling, info, ffmpeg, work, cancelled,
-                    *, rescue=False):
+                    *, encoding, rescue=False, trim_db=0.):
     policy = MATCH_POLICY
     # Compare the actual, delay-compensated envelopes on the same oversampled
     # timeline. Stereo uses its loudest channel at every sample on both sides.
     peak_expr = "abs(val(0))" if info["channels"] == 1 else "max(abs(val(0)),abs(val(1)))"
     envelope = "aeval='%s':c=mono,aformat=channel_layouts=mono" % peak_expr
+    timeline = _timeline_filter(info)
+    if trim_db:
+        timeline += ",volume=%.8fdB:precision=double" % -trim_db
     graph = (
         "[0:a]volume=%.8fdB:precision=double,aresample=%d,asplit[before][in];"
         "[in]alimiter=limit=%.10f:attack=%s:release=%s:level=0:latency=1:asc=0,"
@@ -72,17 +75,17 @@ def _limited_render(prepared, out, gain, linear_ceiling, info, ffmpeg, work, can
         "[audio]%s[out]"
     ) % (gain, info["sample_rate"] * policy["oversampling"], linear_ceiling,
          policy["lookahead_ms"], policy["rescue_limiter_release_ms"] if rescue else policy["release_ms"],
-         envelope, envelope, _timeline_filter(info))
+         envelope, envelope, timeline)
     label = "07_final_limiter" if rescue else "03_transient_limit"
     log = _run(ffmpeg, ["-i", str(prepared), "-filter_complex", graph, "-map", "[out]",
-                        "-c:a", "pcm_s16le", str(out)], work, label, cancelled)
+                        "-c:a", encoding, str(out)], work, label + ("_trim" if trim_db else ""), cancelled)
     ratio = re.search(r"Min level:\s*([\d.]+)", log)
     if not ratio or not 0 < float(ratio.group(1)) <= 1:
         raise AudioProcessingFailure("前瞻限制器没有返回可核对的增益包络")
     return -20 * math.log10(float(ratio.group(1)))
 
 
-def _rescue_render(prepared, output, source, info, ffmpeg, work, settings, cancelled, diagnostics):
+def _rescue_gain(prepared, source, info, ffmpeg, work, settings, cancelled, diagnostics):
     """Shape the high-level excursions of the untouched float source once.
 
     Measuring that float intermediate accounts for the actual gain envelope
@@ -105,35 +108,37 @@ def _rescue_render(prepared, output, source, info, ffmpeg, work, settings, cance
                % (-peak, threshold, ratio, policy["rescue_knee"], policy["rescue_attack_ms"],
                   policy["rescue_release_ms"], peak))
     controlled = work / "crest_control.wav"
-    _run(ffmpeg, ["-i", str(prepared), "-af", filters, "-c:a", "pcm_f32le", str(controlled)],
+    _run(ffmpeg, ["-i", str(prepared), "-af", filters, "-c:a", info["encoding"], str(controlled)],
          work, "05_crest_control", cancelled)
     measured = _measure(controlled, info, ffmpeg, work, "06_controlled_measure", settings, cancelled)
     level = measured["integrated_lufs"]
     if level is None:
         raise _UnmatchedLoudness("峰值控制后未能测得有效响度，已保留原音")
     gain = target - level
-    reduction = _limited_render(controlled, output, gain, 10 ** (safe_peak / 20),
-                                info, ffmpeg, work, cancelled, rescue=True)
     diagnostics.update(crest_threshold_dbtp=peak + 20 * math.log10(threshold),
                        controlled_measurement=measured)
-    return gain, reduction
+    return gain
 
 
-def _measure_render(output, info, ffmpeg, work, settings, cancelled, label):
-    """Use the delivered PCM16, including any peaks reconstructed on downsampling."""
-    spec = pcm16_info(output, cancelled=cancelled)
-    if any(info[k] != spec[k] for k in ("frames", "sample_rate", "channels")):
+def _check_render(output, info, settings, cancelled):
+    spec = pcm_info(output, cancelled=cancelled)
+    if spec["encoding"] != settings["encoding"] or any(
+            info[k] != spec[k] for k in ("frames", "sample_rate", "channels")):
         raise AudioProcessingFailure("响度处理改变了音频帧数或目标规格，未入轨")
+    return spec
+
+
+def _measure_render(output, info, ffmpeg, work, settings, cancelled, label, correct_peak):
+    """Use delivered integer PCM, including peaks reconstructed on downsampling."""
+    spec = _check_render(output, info, settings, cancelled)
     final = _measure(output, spec, ffmpeg, work, label, settings, cancelled)
     ceiling = settings["max_true_peak_dbtp"]
     trim = 0.
     if settings["loudness_enabled"] and final["true_peak_dbtp"] > ceiling:
         trim = final["true_peak_dbtp"] - ceiling + MATCH_POLICY["peak_margin_db"]
-        corrected = work / "peak_safe.wav"
-        _run(ffmpeg, ["-i", str(output), "-af", "volume=%.8fdB:precision=double" % -trim,
-                      "-c:a", "pcm_s16le", str(corrected)], work, label + "_trim", cancelled)
-        corrected.replace(output)
-        spec = pcm16_info(output, cancelled=cancelled)
+        # Re-render from the float source. Never attenuate an already quantized candidate.
+        correct_peak(trim)
+        spec = _check_render(output, info, settings, cancelled)
         final = _measure(output, spec, ffmpeg, work, label + "_trimmed", settings, cancelled)
         if final["true_peak_dbtp"] > ceiling:
             raise _UnmatchedLoudness("最终音轨实测真峰值 %.2f dBTP，超过 %.2f dBTP，未入轨" %
@@ -142,14 +147,12 @@ def _measure_render(output, info, ffmpeg, work, settings, cancelled, label):
 
 
 def _preserve_short(prepared, info, source, work, ffmpeg, diagnostics, cancelled):
-    # Intake still requires a playable PCM16 track in the requested format.
+    settings = diagnostics["settings"]
     # Convert the untouched prepared source; never commit an interim gain render.
     output = work / "processed.wav"
-    _run(ffmpeg, ["-i", str(prepared), "-c:a", "pcm_s16le", str(output)],
+    _run(ffmpeg, ["-i", str(prepared), "-c:a", settings["encoding"], str(output)],
          work, "03_preserve_short", cancelled)
-    spec = pcm16_info(output, cancelled=cancelled)
-    if any(spec[k] != info[k] for k in ("frames", "sample_rate", "channels")):
-        raise AudioProcessingFailure("保留短句时音频帧数或目标规格变化，未入轨")
+    spec = _check_render(output, info, settings, cancelled)
     diagnostics.update(input_measurement=source, prepared_specification=info, specification=spec,
                        accepted=True, target_met=False, integrated_lufs=None, true_peak_dbtp=None,
                        loudness_method="unavailable", integrated_loudness_status="unmeasurable",
@@ -213,9 +216,18 @@ def _apply_match(prepared, info, peaks, work, ffmpeg, settings, diagnostics, can
     eligible = active and loudness is not None
     rescue = eligible and loudness + gain < floor
     notify("整段增益与真峰值保护")
+
+    def render(trim=0.):
+        if limited or rescue:
+            return _limited_render(work / "crest_control.wav" if rescue else prepared, output,
+                gain, 10 ** (safe_peak / 20), info, ffmpeg, work, cancelled,
+                encoding=settings["encoding"], rescue=rescue, trim_db=trim)
+        _run(ffmpeg, ["-i", str(prepared), "-af", "volume=%.8fdB:precision=double" % (gain - trim),
+                      "-c:a", settings["encoding"], str(output)], work,
+             "03_fixed_gain_trim" if trim else "03_fixed_gain", cancelled)
+
     if limited and not rescue:
-        reduction = _limited_render(prepared, output, gain, 10 ** (safe_peak / 20),
-                                    info, ffmpeg, work, cancelled)
+        reduction = render()
         if reduction > policy["limiter_budget_db"] + .01:
             # The actual envelope governs this limit. Discard the limited
             # render and choose less constant gain on the original signal.
@@ -223,17 +235,16 @@ def _apply_match(prepared, info, peaks, work, ffmpeg, settings, diagnostics, can
             limited, reduction = False, 0.
             gain = safe_peak - peak
     if not limited and not rescue:
-        _run(ffmpeg, ["-i", str(prepared), "-af", "volume=%.8fdB:precision=double" % gain,
-                      "-c:a", "pcm_s16le", str(output)], work, "03_fixed_gain", cancelled)
+        render()
     if rescue:
         notify("平滑控制瞬态峰值")
-        gain, reduction = _rescue_render(prepared, output, source, info, ffmpeg, work,
-                                         settings, cancelled, diagnostics)
+        gain = _rescue_gain(prepared, source, info, ffmpeg, work, settings, cancelled, diagnostics)
+        reduction = render()
     notify("测量当前音轨")
     # Measure the chosen render. A LUFS miss is diagnostic, never a request
     # to render again or replace this validated PCM with the original.
     spec, final, trim = _measure_render(output, info, ffmpeg, work, settings, cancelled,
-                                        "08_output" if rescue else "04_output")
+                                        "08_output" if rescue else "04_output", render)
     gain -= trim
     value = final["integrated_lufs"]
     met = _target_met(value, target)

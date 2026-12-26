@@ -1,4 +1,4 @@
-"""Two-mode audition and one waveform/player identity; no model execution."""
+"""One editing track, including restoration of historical source preferences."""
 import array
 import copy
 import os
@@ -11,10 +11,9 @@ from unittest.mock import patch
 os.environ.setdefault('QT_QPA_PLATFORM', 'offscreen')
 from PySide6.QtWidgets import QApplication
 
-from voicepack_backend.audio_export import item_export_key
-from voicepack_backend.audio_processing import processing_identity, settings_hash
+from voicepack_backend.audio_export import _register_export, item_export_key
 from voicepack_backend.export_settings import export_defaults
-from voicepack_backend.storage import file_hash, write_json
+from voicepack_backend.storage import file_hash
 from voicepack_ui.audio_playback_source import resolve_playback_source
 from voicepack_ui.export_controls import ExportPlaybackControls
 from voicepack_ui.air_workspace import AirDelegate
@@ -56,11 +55,11 @@ class TwoSourceTests(unittest.TestCase):
         return dict(self.ready, source_track_sha256=self.ready['export_sha256'],
             delivery_specification={'sample_rate': 48000, 'channels': 1})
 
-    def test_only_two_visible_choices_and_no_regular_update_action(self):
+    def test_only_current_track_visible_and_no_regular_update_action(self):
         controls = ExportPlaybackControls()
         self.addCleanup(controls.deleteLater)
-        self.assertEqual([(controls.source.itemText(i), controls.source.itemData(i))
-            for i in range(controls.source.count())], [('音轨结果', 'prepared'), ('效果预览', 'preview')])
+        self.assertEqual(controls.heading.text(), '当前音轨')
+        self.assertFalse(hasattr(controls, 'source'))
         self.assertFalse(hasattr(controls, 'preview_button'))
         self.assertTrue(controls.retry_button.isHidden())
 
@@ -76,11 +75,11 @@ class TwoSourceTests(unittest.TestCase):
     def test_legacy_and_unknown_modes_never_leave_blank_selection(self):
         controls = ExportPlaybackControls()
         self.addCleanup(controls.deleteLater)
-        for mode in ('editing', 'export', '', None, 'unknown'):
-            controls.set_source(mode)
-            self.assertEqual(controls.source.currentData(), 'prepared')
-        controls.set_source('preview')
-        self.assertEqual(controls.source.currentData(), 'preview')
+        for mode in ('editing', 'export', 'preview', '', None, 'unknown'):
+            with self.subTest(mode=mode):
+                self.assertEqual(controls.set_source(mode), 'prepared')
+                self.assertEqual(controls.heading.text(), '当前音轨')
+                self.assertEqual(self.resolve(mode), self.resolve())
 
     def test_retry_is_only_explicit_error_or_cancelled_pending(self):
         controls = ExportPlaybackControls()
@@ -106,8 +105,10 @@ class TwoSourceTests(unittest.TestCase):
             track, preview = self.resolve(), self.resolve('preview', preview_record=self.delivery())
         self.assertEqual(track['path'], preview['path'])
         self.assertEqual(track['sha256'], preview['sha256'])
-        self.assertEqual(preview['role'], 'preview')
-        self.assertEqual(preview['mode'], 'preview')
+        self.assertEqual(preview['role'], 'prepared')
+        self.assertEqual(preview['mode'], 'prepared')
+        self.assertEqual(preview['path'], self.ready['audio_path'])
+        self.assertEqual(preview['sha256'], self.ready['export_sha256'])
 
     def test_matching_formal_file_is_a_track_result_without_a_third_mode(self):
         formal = self.published()
@@ -117,7 +118,7 @@ class TwoSourceTests(unittest.TestCase):
         self.assertEqual(result['mode'], 'prepared')
         self.assertIn('已正式导出', result['message'])
         preview = self.resolve('preview', export_record=formal, preview_record=self.delivery())
-        self.assertEqual(preview['path'], self.ready['audio_path'])
+        self.assertEqual(preview, result)
 
     def test_old_manual_result_with_same_source_cannot_replace_new_preparation(self):
         formal = dict(self.published(), track_id='previous-track')
@@ -132,14 +133,14 @@ class TwoSourceTests(unittest.TestCase):
         self.assertEqual(result['path'], self.ready['audio_path'])
         self.assertEqual(result['role'], 'prepared')
 
-    def test_missing_formal_file_is_explicit_and_preview_requires_user_selection(self):
+    def test_missing_formal_file_cannot_be_bypassed_by_legacy_preview(self):
         formal = self.published()
         Path(formal['audio_path']).unlink()
         result = self.resolve(export_record=formal)
         self.assertIsNone(result['path'])
         self.assertEqual(result['state'], 'missing')
         self.assertIn('已导出文件不存在', result['message'])
-        self.assertEqual(self.resolve('preview', export_record=formal, preview_record=self.delivery())['path'], self.ready['audio_path'])
+        self.assertEqual(self.resolve('preview', export_record=formal, preview_record=self.delivery()), result)
 
     def test_future_sound_settings_keep_track_but_new_audio_revision_never_plays_old_file(self):
         formal = self.published()
@@ -161,13 +162,17 @@ class TwoSourceTests(unittest.TestCase):
             self.ready, formal)
         self.assertEqual(result['path'], self.ready['audio_path'])
 
-    def test_preview_error_is_explicit_and_has_no_playback_path(self):
+    def test_stale_preview_error_is_ignored_but_current_track_error_blocks_playback(self):
         preview = dict(self.delivery(), state='error', audio_path=None,
             error='格式转换后的真峰值超过冻结上限', category='track_peak_exceeded')
         result = self.resolve('preview', preview_record=preview)
+        self.assertEqual(result, self.resolve())
+        self.assertEqual(result['path'], self.ready['audio_path'])
+        result = resolve_playback_source('preview', self.item, self.settings, preview,
+            export_record=self.published(), preview_record=self.delivery())
         self.assertIsNone(result['path'])
         self.assertEqual(result['state'], 'error')
-        self.assertIn('导出规格预览失败', result['message'])
+        self.assertIn('处理失败', result['message'])
         self.assertIn('真峰值', result['message'])
 
 
@@ -196,9 +201,12 @@ class TwoSourceWaveformTests(unittest.TestCase):
         formal = fixture.project / 'exports/air/zh' / row['filename']
         formal.parent.mkdir(parents=True, exist_ok=True)
         formal.write_bytes(processed.read_bytes())
-        record = dict(ready, audio_path=str(formal))
-        write_json(fixture.project / 'audio_exports.json', dict(schema_version=1, revision=1,
-            records={item_export_key(item): record}))
+        panel = page.export_settings_panel
+        self.assertTrue(panel.flush())
+        panel.rate.setCurrentIndex(panel.rate.findData(16000))
+        self.assertTrue(panel.flush())
+        record = dict(ready, audio_path=str(formal), export_key=item_export_key(item))
+        _register_export(fixture.project, [record])
         page._prepared_record = lambda _: copy.deepcopy(ready)
         page._playback_trigger = row['trigger_id']
         page._bind_playback(row)
@@ -213,9 +221,15 @@ class TwoSourceWaveformTests(unittest.TestCase):
         preview = dict(ready, source_track_sha256=ready['export_sha256'],
             delivery_specification={'sample_rate': 16000, 'channels': 1})
         with patch.object(page.exporter, 'delivery_record', return_value=preview), \
-                patch.object(page.exporter, 'prepare_delivery'):
+                patch.object(page.exporter, 'prepare_delivery') as prepare:
             page._set_playback_source('preview')
+            self.assertEqual(page.player.audio_path, formal)
+            self.assertEqual(page.model.waves[row['trigger_id']]['signature'][3], str(formal))
+            # A format change invalidates the formal file, not the original clip.
+            panel.rate.setCurrentIndex(panel.rate.findData(48000))
+            self.assertTrue(panel.flush())
             fixture.wait(lambda: page.model.waves.get(row['trigger_id'], {}).get('signature', ('', '', '', ''))[3] == str(processed))
+            prepare.assert_not_called()
         self.assertEqual(page.player.audio_path, processed)
         self.assertFalse(page.player._private_copy)
         self.assertEqual(page.model.waves[row['trigger_id']]['signature'][3], str(page.player.audio_path))

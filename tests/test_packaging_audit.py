@@ -24,7 +24,7 @@ def pcm(path, width=2):
         target.setnchannels(1)
         target.setsampwidth(width)
         target.setframerate(8000)
-        target.writeframes(b'\x20\x01' * 80 if width == 2 else b'\x20\x01\x00' * 80)
+        target.writeframes((32).to_bytes(width, 'little') * 80)
     return path
 
 
@@ -109,7 +109,7 @@ class PackagingAuditTests(unittest.TestCase):
         pcm(wrong)
         values[1].parent.mkdir(parents=True, exist_ok=True)
         values[1].touch()
-        pcm(values[2], width=3)
+        pcm(values[2], width=1)
         result = self.check()
         self.assertEqual(result['total'], 3)
         self.assertEqual(result['ready'], 0)
@@ -117,6 +117,13 @@ class PackagingAuditTests(unittest.TestCase):
         self.assertFalse(result['alignment_ok'])
         self.assertTrue(wrong.is_file(), 'wrong route must never auto-move')
         self.assertFalse(result['quality_verified'])
+
+    def test_integer_delivery_widths_are_reported_from_disk(self):
+        for path, width in zip(self.paths.values(), (2, 3, 4)):
+            pcm(path, width=width)
+        result = self.check()
+        self.assertEqual(result['ready'], 3)
+        self.assertEqual([r['specification']['bits'] for r in result['items']], [16, 24, 32])
 
     def test_metadata_cache_reuses_unchanged_header_without_hashing(self):
         for path in self.paths.values():
@@ -228,7 +235,7 @@ class PackagingAuditTests(unittest.TestCase):
 
     def test_drive_root_is_refused_without_directory_scan(self):
         with patch('voicepack_backend.product_audit._inventory', side_effect=AssertionError('must not scan drive')), \
-                patch('voicepack_backend.product_audit.resolve_export_root', return_value=Path('Z:/')):
+                patch('voicepack_backend.product_audit.resolve_export_root', return_value=Path(self.project.anchor)):
             with self.assertRaisesRegex(ValueError, '盘符根目录'):
                 audit_products(self.project, self.settings, self.rows, self.config, self.paths, wav_header)
 

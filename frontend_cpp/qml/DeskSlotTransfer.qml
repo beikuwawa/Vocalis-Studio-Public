@@ -31,9 +31,10 @@ Item {
         keys: ["application/x-vocalis-desk-material"]
         onDropped: function(drop) {
             const target = transfer.controller.deskSlot(transfer.itemId, false)
-            if (!target.item_id) { drop.accepted = false; return }
-            Shell.audioDesk.submitDrop(drop.getDataAsString("application/x-vocalis-desk-material"), target)
-            drop.accept(Qt.CopyAction)
+            if (target.item_id && Shell.audioDesk.submitDrop(
+                        drop.getDataAsString("application/x-vocalis-desk-material"), target))
+                drop.accept(Qt.CopyAction)
+            else drop.accepted = false
         }
     }
 }

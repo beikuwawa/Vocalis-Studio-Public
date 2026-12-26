@@ -12,6 +12,7 @@ from voicepack_backend import audio_tracks as tracks, audio_preparation as prepa
 from voicepack_backend import compact_audio_storage as compact, land_voicepack as land, land_audio, inference
 from voicepack_backend.audio_export import item_export_key
 from voicepack_backend.audio_processing import pcm16_info, processing_identity, component_identity, processing_settings, settings_hash
+from voicepack_backend.export_settings import ExportSettingsStore
 from voicepack_backend.project_paths import generated_root, speaker_path, processing_path, project_record
 from voicepack_backend.storage import file_hash, write_json, read_json, utc_now
 from voicepack_backend.project_access import project_write_scope, ProjectBusyError
@@ -54,6 +55,12 @@ class CompactAudioStorageTests(unittest.TestCase):
         self.ffmpeg = self.root / "identity-fixture.exe"
         self.ffmpeg.write_bytes(b"identity only - not an executable")
         self.settings = processing_settings({"loudness_enabled": False})
+
+    def save_source_rate_settings(self):
+        # Sealing and cropping use the project's saved delivery format.
+        store = ExportSettingsStore(self.project)
+        settings, revision = store.load()
+        store.save(dict(settings, **self.settings), revision)
 
     def register(self, kind, source=None, key=None, metadata=None):
         self.store = land.register_land_source(self.project, key or self.first, source or self.external,
@@ -139,6 +146,7 @@ class CompactAudioStorageTests(unittest.TestCase):
         self.assertEqual(restored["audio_path"], track["base_audio_path"])
 
     def test_retired_raw_keeps_inventory_crop_restore_and_publication_without_dsp(self):
+        self.save_source_rate_settings()
         request, result, item = self.generated()
         track = self.seal(item)
         original_sha = item["sha256"]
@@ -276,22 +284,31 @@ class CompactAudioStorageTests(unittest.TestCase):
         self.assertTrue(Path(track["base_audio_path"]).is_file())
         tracks.validate_track_record(self.project, tracks.get_track(self.project, item), item)
 
-    def test_real_ffmpeg_unmeasurable_short_fixture_is_not_automatically_confirmed_or_retired(self):
+    def test_real_ffmpeg_short_fixture_preserves_pcm_and_requires_a_base_before_retirement(self):
         from voicepack_backend.tool_paths import get_tool_paths
         ffmpeg = get_tool_paths().export_ffmpeg
         if not Path(ffmpeg).is_file():
             self.skipTest("现有隔离FFmpeg未安装")
-        request, inventory, item = self.generated()
-        prepared = preparation.prepare_audio_items([item], project_path=self.project,
-            project_id=self.identity, speaker_id=self.speaker, task_id=item["task_id"],
-            settings=self.settings, ffmpeg_path=ffmpeg)
-        self.assertEqual(prepared["stats"]["ready"], 0)
-        self.assertEqual(prepared["failures"][0]["category"], "valid_unmeasurable_loudness")
-        self.assertTrue(prepared["failures"][0]["remediable"])
+        _, _, item = self.generated()
         outcome = tracks.retire_compact_raw_sources(self.project, task_ids=[item["task_id"]])
         self.assertFalse(outcome["released"])
         self.assertTrue(Path(item["audio_path"]).is_file())
+        self.assertEqual(file_hash(item["audio_path"]), item["sha256"])
         self.assertFalse(tracks.read_track_records(self.project)["bases"])
+
+        prepared = preparation.prepare_audio_items([item], project_path=self.project,
+            project_id=self.identity, speaker_id=self.speaker, task_id=item["task_id"],
+            settings=self.settings, ffmpeg_path=ffmpeg)
+        self.assertEqual(prepared["stats"]["ready"], 1, prepared["failures"])
+        track = tracks.get_track(self.project, item, verify_file=True)
+        measurement = track["measurement"]
+        self.assertTrue(measurement["accepted"])
+        self.assertEqual(measurement["processing_mode"], "disabled")
+        self.assertEqual(measurement["loudness_method"], "estimated")
+        self.assertIs(measurement["target_met"], False)
+        self.assertEqual(measurement["applied_gain_db"], 0.)
+        self.assertEqual(track["clip_specification"]["frames"], 3200)
+        self.assertEqual(pcm(track["audio_path"]), pcm(item["audio_path"]))
 
     def test_inplace_migration_then_new_generation_retirement_reopen_crop_export(self):
         from voicepack_backend.compact_migration import plan_compact, execute_compact_migration
@@ -310,6 +327,7 @@ class CompactAudioStorageTests(unittest.TestCase):
         self.assertTrue(Path(migrated["backup"]).is_dir())
         self.assertTrue((self.project / "info/project.json").is_file())
         self.store = land.load_land_store(self.project)
+        self.save_source_rate_settings()
         request, inventory, item = self.generated(task="post-migration-task",
             source_factory=lambda path: wav_fixture(path, rate=16000, seconds=3.2))
         ready = preparation.prepare_audio_items([item], project_path=self.project,

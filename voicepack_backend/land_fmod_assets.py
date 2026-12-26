@@ -14,6 +14,7 @@ from .land_display_groups import display_category
 from .land_fmod_keys import read_land_programmer_keys
 from .land_lyrics import ROLES, commander_audio_names, load_default_land_template
 from .land_voicepack import load_land_store
+from .pcm_wav import WIDTHS
 from .product_context import wav_header
 
 
@@ -22,7 +23,6 @@ _AUDIO_SUFFIXES = frozenset((
     ".aif", ".aiff", ".aifc", ".wma", ".aac", ".m4a", ".m4b", ".ac3", ".amr",
     ".caf", ".au", ".snd",
 ))
-_SILENT_FRAMES = bytes(4800 * 2)
 
 
 @lru_cache(maxsize=1)
@@ -65,11 +65,10 @@ def _target_filename(category, filename, commander_names):
     return filename
 
 
-def _sources(project, config, assets_root, cancelled, commander_names, groups, active=None):
+def _sources(project, config, assets_root, cancelled, commander_names, groups, settings, active=None):
     store = load_land_store(project, include_current_slots=True)
     if store["project_id"] != config["project_id"] or not store.get("initialized"):
         raise fmod.FmodError("陆战成品槽位未初始化或项目身份已改变。")
-    settings, _ = ExportSettingsStore(project).load()
     export_root = resolve_export_root(project, settings)
     if (assets_root == export_root or assets_root in export_root.parents
             or export_root in assets_root.parents):
@@ -178,7 +177,8 @@ def plan_land_assets(project, config, info, cancelled=None, *, programmer_keys=N
                                 for path in dynamic[row["display_category"], row["name"].casefold()])
     elif programmer_keys is None:
         programmer_keys = read_land_programmer_keys(project_file, cancelled, groups=groups)
-    sources, slots, ambiguous = _sources(project, config, assets_root, cancelled, commander_names, groups, active)
+    settings, _ = ExportSettingsStore(project).load()
+    sources, slots, ambiguous = _sources(project, config, assets_root, cancelled, commander_names, groups, settings, active)
     if active is not None and (slots != dynamic.keys() or len(sources) != len(active)):
         raise fmod.FmodError("更新工程有未回存或已失效的音频，请重新核对并另存。")
     situation_keys = {name.casefold() for name in _situation_files()} if "radio" in groups else set()
@@ -214,7 +214,7 @@ def plan_land_assets(project, config, info, cancelled=None, *, programmer_keys=N
     missing = sorted(path for name, path in official.items() if name not in matched and _slot_key(path) in slots)
     return {"assets_root": assets_root, "target_roots": target_roots, "target_scope": target_scope,
             "selected_targets": set(candidates) if active is not None else None,
-            "groups": tuple(groups), "copies": tuple(copies),
+            "groups": tuple(groups), "copies": tuple(copies), "silence_width": WIDTHS[settings["encoding"]],
             "missing": missing, "unmapped_sources": unmapped, "ambiguous_sources": ambiguous,
             "matched_count": len(matched), "key_count": len(matched) + len(missing),
             "unmapped_source_count": len(unmapped), "ambiguous_source_count": len(ambiguous)}
@@ -274,7 +274,7 @@ def land_target_audio(assets_root, cancelled=None, *, scope=None, groups=("crew"
     return found
 
 
-def _publish_wav(target, source, cancelled, restore=None):
+def _publish_wav(target, source, cancelled, restore=None, *, silence_width):
     temporary = None
     try:
         target.parent.mkdir(parents=True, exist_ok=True)
@@ -283,8 +283,8 @@ def _publish_wav(target, source, cancelled, restore=None):
         with os.fdopen(handle, "wb") as output:
             if source is None:
                 with wave.open(output, "wb") as placeholder:
-                    placeholder.setparams((1, 2, 48000, 4800, "NONE", "not compressed"))
-                    placeholder.writeframes(_SILENT_FRAMES)
+                    placeholder.setparams((1, silence_width, 48000, 4800, "NONE", "not compressed"))
+                    placeholder.writeframes(bytes(4800 * silence_width))
             else:
                 with source.open("rb") as input_file:
                     for chunk in iter(lambda: input_file.read(1024 * 1024), b""):
@@ -337,7 +337,7 @@ def apply_land_assets(plan, result, cancelled=None, *, fill_silence=False, resto
     result["empty_count"] = len(plan["missing"])
     for relative, source in copies:
         fmod._cancel_assets(cancelled)
-        _publish_wav(root / relative, source, cancelled, restore)
+        _publish_wav(root / relative, source, cancelled, restore, silence_width=plan["silence_width"])
         if source is None:
             result["silence_count"] += 1
             result["empty_count"] -= 1

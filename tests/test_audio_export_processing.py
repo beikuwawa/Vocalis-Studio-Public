@@ -11,11 +11,12 @@ import wave
 from pathlib import Path
 from unittest import mock
 
-from voicepack_backend import audio_processing
+from voicepack_backend import air_voicepack as air, audio_processing
 from voicepack_backend.audio_export import (export_audio_items, export_record_is_current,
     get_export_record, item_export_key, read_export_records)
 from voicepack_backend.audio_processing import (DEFAULT_PROCESSING, _filter, _measurement,
     pcm16_info, process_audio, settings_hash)
+from voicepack_backend.project_paths import project_record
 from voicepack_backend.storage import file_hash, read_json, write_json
 from voicepack_backend.tool_paths import get_tool_paths
 
@@ -273,8 +274,11 @@ write_json(sys.argv[2],result)
         state = read_json(self.speaker / "tasks/task1/state.json")
         state["result_data"]["items"].append(item)
         write_json(self.speaker / "tasks/task1/state.json", state)
-        write_json(self.project / "air_voicepack.json", {"languages": {"zh": {"items": {"radar_lock": {
-            "text_revision": 2, "current_audio": item}}}}})
+        draft = air.load_air_store(self.project)
+        draft["project_id"] = "p1"
+        draft["languages"]["zh"]["order"].append("radar_lock")
+        draft["languages"]["zh"]["items"]["radar_lock"] = {"text_revision": 2, "current_audio": item}
+        write_json(project_record(self.project, air.STORE_NAME), draft)
         result = self.export([item])
         self.assertEqual(result["stats"]["exported"], 0)
         self.assertIn("修订", result["failures"][0]["error"])
