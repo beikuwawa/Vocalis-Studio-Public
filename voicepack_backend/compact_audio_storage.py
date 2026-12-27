@@ -68,13 +68,14 @@ def generation_identity(request, row):
 
 def migrated_generated_path(project, request, path, digest):
     """Exact old-owner file proof, not broad permission to read a raw pool."""
+    from .project_paths import AIR_LANGUAGES
     from .project_relocation import relocation_proof
     proof = relocation_proof(project) or {}
     speaker, task = safe_id(request["speaker_id"]), safe_id(request["task_id"])
     prefixes = ("speakers/%s/audio/generated/%s/" % (speaker, task),
         "speakers/%s/tasks/%s/" % (speaker, task),
         "语音/%s/生成原音频/%s/" % (speaker, task)) + tuple(
-            "语音/%s/%s/生成原音频/%s/" % (language, speaker, task) for language in ("zh", "jp", "en"))
+            "语音/%s/%s/生成原音频/%s/" % (language, speaker, task) for language in AIR_LANGUAGES)
     path = Path(path).resolve()
     for origin in [proof] + proof.get("origins", []):
         for name, row in origin.get("compact_files", {}).items():

@@ -188,7 +188,7 @@ class AirAudioOps(LandOps):
                 result.update(state="needs_manual", detail=recovery["detail"])
         return result
 
-    def audio_import(self, payload):
+    def audio_import(self, payload, reply=None):
         with self._bind(payload) as context:
             item_id, raw = payload.get("item_id"), payload.get("path")
             adding = payload.get("add_kill_effect") is True
@@ -201,50 +201,73 @@ class AirAudioOps(LandOps):
                 raise ProjectOpsError("bad_params", {"field": "path"})
             settings = self._audio_settings(context.project)
             metadata = {"text": "", "postprocess_settings": copy.deepcopy(settings),
-                "target_language": {"zh": "all_zh", "jp": "all_ja", "en": "en"}[context.language]}
+                "target_language": air.audio_target_language(context.language)}
             if context.workflow != "tools":
                 metadata["production_draft"] = True
             elif not adding:
                 observed = self._completed_observation(context.project, item_id, context.language)
                 if observed:
                     metadata["completion_observed"] = observed
+
+        def register():
             try:
-                with self.air._write(context, payload) as store:
+                with self.air._write(context, payload, slot=None if adding else item_id,
+                                     check_audio=True, allocate_kill=adding) as store:
                     items = store["languages"][context.language]["items"]
+                    key = item_id
                     if adding:
-                        item_id = next((key for key in air.KILL_EFFECT_IDS if key not in items), None)
-                        if item_id is None:
+                        key = next((k for k in air.KILL_EFFECT_IDS if k not in items), None)
+                        if key is None:
                             raise ValueError("最多可添加 10 条击杀音效")
-                        row = air.new_kill_effect(item_id, context.language)
+                        row = air.new_kill_effect(key, context.language)
                     else:
-                        row = items.get(item_id)
-                    if row and row.get("group_id") == air.KILL_EFFECT_GROUP and source.suffix.lower() != ".wav":
-                        raise ValueError("请选择 WAV 击杀音效")
+                        row = items.get(key)
                     if row is None:
-                        raise ProjectOpsError("air_item_unknown", {"item_id": item_id})
+                        raise ProjectOpsError("air_item_unknown", {"item_id": key})
+                    if row.get("group_id") == air.KILL_EFFECT_GROUP and source.suffix.lower() != ".wav":
+                        raise ValueError("请选择 WAV 击杀音效")
                     current = row.get("current_audio") or {}
                     metadata["text"] = row["text"]
-                    updated = air.register_air_external_source(context.project, item_id, source, context.speaker_id,
-                        language=context.language, expected_text_revision=row["text_revision"],
-                        expected_audio_id=current.get("audio_id", ""), metadata=metadata,
-                        replace_current_only=context.workflow != "tools", add_kill_effect=adding)
+
+                # Copy on the existing IO queue without holding the air lock.
+                # The registry rechecks the exact target before committing it.
+                updated = air.register_air_external_source(context.project, key, source, context.speaker_id,
+                    language=context.language, expected_text_revision=row["text_revision"],
+                    expected_audio_id=current.get("audio_id", ""), metadata=metadata,
+                    expected_track=payload.get("expected_track"), expected_gain_db=payload.get("expected_gain_db"),
+                    replace_current_only=context.workflow != "tools", add_kill_effect=adding)
+                saved = updated["languages"][context.language]["items"][key]
+                return updated["external_summary"]["item"], _projection(key, saved), self.air._revision(updated, context)
             except ProjectOpsError:
                 raise
             except (OSError, ValueError, KeyError, EOFError, wave.Error) as exc:
                 raise ProjectOpsError("land_audio_import_failed", {"detail": str(exc)}) from exc
-            item = updated["external_summary"]["item"]
-            job = self._start_prepare(context.project, item, settings)
-            row = updated["languages"][context.language]["items"][item_id]
-            return self._attach_context({"item": _projection(item_id, row),
-                "revision": self.air._revision(updated, context), "job_id": job,
+
+        def prepare(result):
+            item, projection, revision = result
+            try:
+                job = self._start_prepare(context.project, item, settings)
+                if not job and item.get("replace_current_only"):
+                    raise ValueError("音轨准备任务未启动，原音轨已保留")
+            except Exception:
+                if item.get("replace_current_only"):
+                    from voicepack_backend.audio_tracks import finish_generated_candidate
+                    finish_generated_candidate(context.project, item, commit=False)
+                raise
+            return self._attach_context({"item": projection, "revision": revision, "job_id": job,
                 "state": "preparing" if job else "pending"}, context)
+
+        if reply is None:
+            return prepare(register())
+        self._queue_audio_io(register, prepare, reply, "land_audio_import_failed")
 
     def _edit_context(self, payload):
         return self._bind(payload)
 
     def _edit_row_reader(self, project, payload):
         context = self._context()
-        expected = self.air._expected(payload) if payload.get("operation") != "gain" else None
+        scoped = "expected_text_revision" in payload and "expected_audio_id" in payload
+        expected = self.air._expected(payload) if not scoped and payload.get("operation") != "gain" else None
 
         def read():
             # Worker uses the frozen partition; it never changes _bound_context.
@@ -256,13 +279,27 @@ class AirAudioOps(LandOps):
             row = store["items"].get(key)
             if row is None:
                 raise ProjectOpsError("air_item_unknown", {"item_id": key})
+            if scoped:
+                if (row["text_revision"] != payload["expected_text_revision"]
+                        or (row.get("current_audio") or {}).get("audio_id", "") != payload["expected_audio_id"]):
+                    raise ProjectOpsError("air_slot_changed", {"item": _projection(key, row)})
+                revision = store["revision"]
             return row, revision
         return read
 
     def audio_retry(self, payload):
         with self._bind(payload) as context:
-            with self.air._write(context, payload):
-                return super().audio_retry(payload)
+            key = payload.get("item_id")
+            if not isinstance(key, str) or not key:
+                raise ProjectOpsError("bad_params", {"field": "item_id"})
+            with self.air._write(context, payload, slot=key, check_audio=True) as store:
+                row = store["languages"][context.language]["items"].get(key)
+                if not row:
+                    raise ProjectOpsError("air_item_unknown", {"item_id": key})
+                # Only sources with no sealed base can be retried.
+                if payload.get("expected_track", ["", 0]) != ["", 0] or payload.get("expected_gain_db", 0):
+                    raise ProjectOpsError("air_slot_changed", {"item": _projection(key, row)})
+                return self._retry_audio_row(context.project, row)
 
     def audio_generate(self, payload, *, batch=None):
         with self._bind(payload) as context:
@@ -291,7 +328,7 @@ class AirAudioOps(LandOps):
                 if len(frozen) != 1:
                     raise ProjectOpsError("land_text_empty", {"item_id": item_id})
                 frozen[0]["replace_current_only"] = True
-                if batch is None and "expected_text_revision" in payload:
+                if "expected_text_revision" in payload:
                     from voicepack_backend.audio_tracks import get_locked_track_record
 
                     current = air.air_audio_item(row)
@@ -303,6 +340,7 @@ class AirAudioOps(LandOps):
                     if "expected_track" in payload and payload["expected_track"] != prior_track:
                         raise ProjectOpsError("air_slot_changed", {"item": _projection(item_id, row)})
                     frozen[0]["prior_track"] = prior_track
+                    frozen[0]["prior_gain_db"] = track.get("gain_db", 0)
                 settings = copy.deepcopy(self._audio_settings(context.project))
                 if batch is not None:
                     request = self.flow._slot_request(frozen, "air_context", language=context.language,

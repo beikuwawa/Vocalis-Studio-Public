@@ -54,14 +54,14 @@ RowLayout {
             onClosed: page.choosingLyrics = false
             MenuItem {
                 objectName: "toolsImportLyrics"
-                visible: page.controller.toolsWorkflow
+                visible: page.controller.toolsWorkflow || page.controller.category === "air"
                 height: visible ? implicitHeight : 0
                 text: qsTr("导入台词表…")
                 onTriggered: page.productionDialogs.openLyrics.open()
             }
             MenuItem {
                 objectName: "toolsExportLyrics"
-                visible: page.controller.toolsWorkflow
+                visible: page.controller.toolsWorkflow || page.controller.category === "air"
                 height: visible ? implicitHeight : 0
                 text: qsTr("导出台词表…")
                 onTriggered: page.productionDialogs.saveLyrics.open()

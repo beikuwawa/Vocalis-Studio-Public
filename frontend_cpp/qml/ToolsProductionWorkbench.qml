@@ -61,7 +61,13 @@ Item {
         layer.enabled: settingsDialog.visible
         layer.effect: MultiEffect { blurEnabled: true; blur: 0.48; blurMax: 12 }
 
-        FailureBar { visible: page.controller.errorLabel !== ""; text: page.controller.errorLabel }
+        FailureBar {
+            visible: !!text
+            text: page.controller.textSaveError || page.controller.errorLabel
+            actionLabel: page.controller.textSaveError ? I18n.text("settings.retry") : ""
+            actionEnabled: page.controller.canSaveText
+            onActionTriggered: page.controller.retryTextSave()
+        }
 
         GridLayout {
             Layout.fillWidth: true
@@ -209,12 +215,13 @@ Item {
                 FxComboBox {
                     objectName: "toolsProductionLanguage"
                     Layout.fillWidth: true
-                    model: [page.tr("air.language.zh"), page.tr("air.language.jp"), page.tr("air.language.en")]
-                    currentIndex: page.controller.language === "zh" ? 0 : page.controller.language === "jp" ? 1 : page.controller.language === "en" ? 2 : -1
+                    readonly property var codes: ["zh", "jp", "en", "ru"]
+                    model: codes.map(code => page.tr("air.language." + code))
+                    currentIndex: codes.indexOf(page.controller.language)
                     label: currentIndex < 0 ? page.controller.language : model[currentIndex]
                     accessibleName: page.tr("project.workspace.language")
                     enabled: !page.controller.selectionLocked && !page.controller.busy
-                    onActivated: function(index) { page.controller.setLanguage(index === 0 ? "zh" : index === 1 ? "jp" : "en") }
+                    onActivated: function(index) { page.controller.setLanguage(codes[index]) }
                 }
                 FxTextField {
                     id: triggerQuery

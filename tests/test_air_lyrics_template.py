@@ -67,7 +67,8 @@ class AirLyricsTemplateTests(unittest.TestCase):
         self.assertEqual([r["trigger_id"] for r in self.zh["rows"]], [r["trigger_id"] for r in self.jp["rows"]])
 
     def test_real_original_japanese_65_rows_and_critical_choice(self):
-        path = Path("D:/牢贝 空战 ver1.4.xlsx")
+        path = Path(os.environ.get("VOCALIS_TEST_AIR_XLSX") or
+                    Path(__file__).with_name("fixtures") / "air-65.xlsx")
         if not path.is_file():
             self.skipTest("real source workbook not available")
         before = file_hash(path)
@@ -324,7 +325,7 @@ class AirLyricsTemplateTests(unittest.TestCase):
         self.assertFalse(target.exists())
 
     def test_unsupported_language_and_invalid_original_id_do_not_mutate_project(self):
-        with self.assertRaisesRegex(ValueError, "zh、jp 或 en"):
+        with self.assertRaisesRegex(ValueError, "zh、jp、en 或 ru"):
             update_air_text(self.project, "trigger_2", "unsupported", language="fr")
         workbook(self.original, {"A5": "BAD/NAME"})
         mapping = read_air_mapping(self.original)

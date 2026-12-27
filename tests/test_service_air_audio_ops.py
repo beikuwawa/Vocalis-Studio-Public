@@ -190,6 +190,75 @@ class AirAudioAdapterTests(unittest.TestCase):
         self.assertEqual(self.air_snapshot(self.project), before)
         self.assertEqual(len(self.coordinator.prepares), 1)
 
+    def test_import_guard_follows_the_slot_and_rejects_replayed_requests(self):
+        snapshot, key = self.initialized()
+        partition = air.load_air_store(self.project)["languages"]["zh"]
+        self.assertEqual(len(partition["order"]), 65)
+        other = partition["order"][1]
+        payload = self.request(item_id=key, path=str(self.source), expected_revision=snapshot["revision"],
+            expected_text_revision=partition["items"][key]["text_revision"], expected_audio_id="",
+            expected_track=["", 0], expected_gain_db=0)
+        self.air_ops.text_set(self.request(item_id=other, expected_revision=snapshot["revision"], text="另一条"))
+        accepted = self.adapter.audio_import(payload)
+        self.assertTrue(accepted["item"]["audio_id"])
+        with self.assertRaises(ProjectOpsError) as replay:
+            self.adapter.audio_import(payload)
+        self.assertEqual(replay.exception.code, "air_slot_changed")
+        self.assertEqual(len(self.coordinator.prepares), 1)
+        saved = air.load_air_store(self.project)["languages"]["zh"]["items"]
+        self.assertEqual(saved[other]["text"], "另一条")
+        self.assertEqual(saved[key]["current_audio"]["audio_id"], accepted["item"]["audio_id"])
+        newer = dict(payload, expected_audio_id=accepted["item"]["audio_id"])
+        air.update_air_text(self.project, key, "改本槽")
+        with self.assertRaises(ProjectOpsError) as changed:
+            self.adapter.audio_import(newer)
+        self.assertEqual(changed.exception.code, "air_slot_changed")
+
+    def test_registered_replacement_checks_edit_gain_and_does_not_steal_pending(self):
+        snapshot, key, item, track = self.ready()
+        payload = self.request(item_id=key, path=str(self.source), expected_revision=snapshot["revision"],
+            expected_text_revision=item["text_revision"], expected_audio_id=item["audio_id"],
+            expected_track=[track["base_id"], track["edit_revision"]], expected_gain_db=0)
+        for change in ({"expected_track": [track["base_id"], 1]}, {"expected_gain_db": 3}):
+            with self.assertRaises(ProjectOpsError) as stale:
+                self.adapter.audio_import({**payload, **change})
+            self.assertIn("增益", str(stale.exception.params))
+        self.assertEqual(len(self.coordinator.prepares), 0)
+        self.adapter.audio_import(payload)
+        first = air.load_air_store(self.project)["languages"]["zh"]["items"][key]
+        self.assertEqual(first["current_audio"]["audio_id"], item["audio_id"])
+        self.assertEqual(first["pending_generated_audio"]["replace_prior_gain_db"], 0)
+        with self.assertRaises(ProjectOpsError):
+            self.adapter.audio_import(payload)
+        self.assertEqual(air.load_air_store(self.project)["languages"]["zh"]["items"][key], first)
+        self.assertEqual(len(self.coordinator.prepares), 1)
+
+    def test_kill_create_revision_import_delete_and_bounded_reuse(self):
+        snapshot, key = self.initialized()
+        created = self.air_ops.create_kill_effect(self.request(expected_revision=snapshot["revision"]))
+        self.assertEqual(created["revision"], self.air_ops.store_get(self.request())["revision"])
+        first = created["created_item_id"]
+        payload = self.request(item_id=first, path=str(self.source), expected_revision=created["revision"],
+            expected_text_revision=1, expected_audio_id="", expected_track=["", 0], expected_gain_db=0)
+        saved = self.adapter.audio_import(payload)["item"]
+        self.assertEqual(saved["text"], "")
+        self.assertTrue(saved["audio_id"])
+        air.update_air_text(self.project, key, "另一条")
+        with self.assertRaises(ProjectOpsError):
+            self.air_ops.remove_kill_effect(payload)
+        self.air_ops.remove_kill_effect(dict(payload, expected_audio_id=saved["audio_id"]))
+        self.assertNotIn(first, air.load_air_store(self.project)["languages"]["zh"]["items"])
+        add = self.request(path=str(self.source), expected_revision=created["revision"], add_kill_effect=True)
+        selected = [self.adapter.audio_import(add)["item"]["item_id"] for _ in range(10)]
+        self.assertEqual(selected, list(air.KILL_EFFECT_IDS))
+        with self.assertRaises(ProjectOpsError) as full:
+            self.adapter.audio_import(add)
+        self.assertIn("10", str(full.exception.params))
+        rows = air.load_air_store(self.project)["languages"]["zh"]["items"]
+        self.assertEqual(len(rows), 75)
+        self.assertEqual(rows[key]["text"], "另一条")
+        self.assertNotEqual(rows[first]["current_audio"]["audio_id"], saved["audio_id"])
+
     def test_sqlite_audio_get_uses_only_one_language_slot_and_its_snapshot_revision(self):
         _, key, item, _ = self.ready("jp")
         self.initialized("en")

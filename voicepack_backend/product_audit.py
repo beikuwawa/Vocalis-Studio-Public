@@ -14,6 +14,7 @@ from pathlib import Path
 
 from .export_settings import resolve_export_root
 from .product_context import supports_finished_pcm
+from .project_paths import AIR_LANGUAGES
 from .storage import object_hash, read_json
 from .ui_i18n import tr
 
@@ -62,6 +63,7 @@ def _is_export_manifest(path, export_id, project_id, cached, headers):
 
 
 def _inventory(root, cancelled, *, air_source=None, kill_names=(), bank_dir=None, selected_directories=None,
+               other_air_dirs=(),
                export_dirs=()):
     """One local export tree only. Internal publication/backup trees stay private."""
     files, errors, directories = [], [], []
@@ -96,7 +98,7 @@ def _inventory(root, cancelled, *, air_source=None, kill_names=(), bank_dir=None
                             errors.append({'status': 'conflict', 'current_path': str(path),
                                            'message': 'linked_entry'})
                         elif stat.S_ISDIR(value.st_mode):
-                            if (selected_directories is None and path != bank_dir
+                            if (selected_directories is None and path != bank_dir and path not in other_air_dirs
                                     and not (entry.name == '.backups' and directory in export_dirs)):
                                 pending.append(path)
                         elif stat.S_ISREG(value.st_mode):
@@ -160,8 +162,11 @@ def audit_products(project, settings, rows, config, paths, header_reader, *, pre
         # Legacy layouts store the inputs in the language directory itself.
         scope = air_source.parent if air_source.name == 'all' else air_source
         export_dirs = {air_source}
+        # Only the compact primary language owns root/all. Its siblings
+        # have separate audits and watches, even for identical filenames.
+        siblings = {root / lang for lang in AIR_LANGUAGES if lang != config['language']} if scope == root else ()
         inventory, errors, directories = _inventory(scope, cancelled, air_source=air_source, export_dirs=export_dirs,
-                                                   kill_names=kill_names, bank_dir=root / 'Bank')
+                                                   kill_names=kill_names, bank_dir=root / 'Bank', other_air_dirs=siblings)
         directories = sorted({*directories, str(root), str(air_source)})
     else:
         if config.get('category') == 'land':

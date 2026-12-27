@@ -131,6 +131,7 @@ def _init_work(folder, settings):
 
 
 def _index(db, folder, settings, data, cancelled, before_commit):
+    from voicepack_backend.air_voicepack import ENABLED_LANGUAGES
     from voicepack_backend.patch_index import build_index
     from voicepack_backend.patch_fmod import ProjectIndex, read_cache, add_land_slots
     from voicepack_backend.land_display_groups import production_groups
@@ -141,7 +142,8 @@ def _index(db, folder, settings, data, cancelled, before_commit):
             raise ValueError("请先完成第一次核对。")
         data = settings
     category, language = data["category"], data["language"]
-    if category not in ("air", "land") or language not in ("zh", "jp", "en"):
+    languages = ENABLED_LANGUAGES if category == "air" else ("zh", "jp", "en")
+    if category not in ("air", "land") or language not in languages:
         raise ValueError("请选择空战或陆战和制作语种。")
     groups = list(production_groups({"land_production_groups": data["groups"]})) if category == "land" else []
     speakers = [name.strip() for name in data.get("speakers", []) if name.strip()] or ["默认"]

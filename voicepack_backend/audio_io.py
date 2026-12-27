@@ -86,11 +86,12 @@ def file_hash(path):
     return digest
 
 
-def cached_value(path, name, compute):
+def cached_value(path, name, compute, *, readonly=False):
+    """A readonly consumer must not mutate or expose any part of the cached value."""
     before = file_token(path)
     saved = _entry(path, before)
     if saved is not None and name in saved["values"]:
-        return copy.deepcopy(saved["values"][name])
+        return saved["values"][name] if readonly else copy.deepcopy(saved["values"][name])
     result = compute()
     after = file_token(path)
     if before is not None and before != after:
@@ -99,7 +100,7 @@ def cached_value(path, name, compute):
         return result
     saved = _entry(path, before)
     values = dict(saved["values"]) if saved is not None else {}
-    values[name] = copy.deepcopy(result)
+    values[name] = result if readonly else copy.deepcopy(result)
     _remember(path, before, values=values)
     return result
 

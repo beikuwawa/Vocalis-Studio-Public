@@ -79,14 +79,14 @@ def production_audio_states(project, context, item_ids, observations, cancelled)
     from voicepack_backend.audio_export import item_export_key, read_export_records
     from voicepack_backend.audio_tracks import read_selected_tracks, track_record_is_current
     from voicepack_backend.land_display_groups import display_category
-    from voicepack_backend.land_voicepack import land_audio_item, load_land_store
+    from voicepack_backend.land_voicepack import land_audio_item, load_land_store_raw
 
     if context["category"] == "air":
         store = load_air_store(project, language=context["language"], slot_ids=item_ids)
         rows = store["languages"][context["language"]]["items"]
         audio_item = air_audio_item
     else:
-        store = load_land_store(project, audio_slots=item_ids)
+        store = load_land_store_raw(project, slot_keys=item_ids)
         rows = store["items"]
         audio_item = land_audio_item
     if store["project_id"] != context["project_id"]:
@@ -128,6 +128,7 @@ def production_audio_states(project, context, item_ids, observations, cancelled)
                       "edit_revision": track["edit_revision"], "sha256": track["export_sha256"]}
         state["wave_source"] = source
         state["audio_id"] = (item or {}).get("audio_id", "")
+        state["gain_db"] = (track or {}).get("gain_db", 0)
         state["bound_track"] = [track["base_id"], track["edit_revision"]] if track else ["", 0]
         state["display_category"] = (str(rows[key].get("group_id") or "")
                                      if context["category"] == "air" else display_category(rows[key]))

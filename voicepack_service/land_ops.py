@@ -352,7 +352,8 @@ def _audio_waveform_work(project, request, _unused):
 
     def read():
         try:
-            validate_track_record(project, track, request["item"])
+            # A text edit invalidates future publishing, not playback of the current sealed clip.
+            validate_track_record(project, track, request["item"], _land_preview=True)
             if file_hash(path) != request["sha256"]:
                 raise ValueError("试听文件已改变；没有用缓存或原音频冒充当前结果")
             pcm = read_pcm_wave(path)
@@ -1199,8 +1200,11 @@ class LandOps:
             "items": [dict(_row_projection(key, store["items"][key]), **statuses.get(key, {})) for key in window],
         }
 
-    def text_set(self, payload: dict) -> dict:
-        project = self._project_path()
+    def text_set(self, payload: dict, *, reply=None):
+        session = self._require_session()
+        if session["config"].get("category") != "land":
+            raise ProjectOpsError("land_category_mismatch", {"category": session["config"].get("category")})
+        project = Path(session["path"])
         item_id = str(payload.get("item_id") or "")
         text = payload.get("text")
         expected = payload.get("expected_revision")
@@ -1211,31 +1215,41 @@ class LandOps:
         if type(expected) is not int:
             raise ProjectOpsError("bad_params", {"field": "expected_revision"})
 
-        store = self._load(project)
-        # CAS 在 op 层先判一次，才能给回稳定码而不是按后端中文消息文案猜分类
-        # （协议 §6.1：project_invalid/project_busy 按异常类型分界，不按文案嗅探）。
-        if expected != _int(store.get("revision")):
-            raise ProjectOpsError("land_revision_stale", {"current": _int(store.get("revision"))})
-        if item_id not in store["items"]:
-            raise ProjectOpsError("land_item_unknown", {"item_id": item_id})
+        from voicepack_backend.land_voicepack import LandTextConflict, update_land_text
 
-        from voicepack_backend.land_voicepack import update_land_text
+        # Freeze the session on the dispatch thread. The worker never resolves
+        # the current UI selection and never returns a whole project snapshot.
+        project_id = session["config"].get("project_id")
+        speaker = session["speaker_id"]
+        language = session["config"].get("language") or "zh"
+        if (payload.get("project_id", project_id) != project_id
+                or payload.get("speaker_id", speaker) != speaker or payload.get("language", language) != language):
+            raise ProjectOpsError("project_invalid", {"detail": "当前项目、说话人或台词语种已改变"})
+        baseline = None
+        if "expected_source_speaker_id" in payload or "expected_text" in payload:
+            baseline = (payload.get("expected_text_revision"), payload.get("expected_text"),
+                        payload.get("expected_source_speaker_id"))
+            if type(baseline[0]) is not int or not all(isinstance(v, str) for v in baseline[1:]):
+                raise ProjectOpsError("bad_params", {"field": "expected_text"})
 
-        try:
-            scope = self._lyrics_scope()
-            if scope and store["items"][item_id].get("source_speaker_id"):
-                scope["speaker_id"] = store["items"][item_id]["source_speaker_id"]
-            updated = update_land_text(project, item_id, text, expected, **scope)
-        except ValueError as exc:
-            # 锁内还有一次校验：并发窗口里输了就走这里，原文只进 detail。
-            raise ProjectOpsError("land_write_rejected", {"detail": str(exc)})
-        except (OSError, KeyError) as exc:
-            raise ProjectOpsError("land_write_failed", {"detail": str(exc)})
-        row = updated["items"].get(item_id) or {}
-        if store["items"][item_id].get("source_speaker_id"):
-            row.update({key: store["items"][item_id][key] for key in ("source_speaker_id", "source_speaker_name")})
-        return {"revision": _int(updated.get("revision")),
-                "item": _row_projection(item_id, row)}
+        def work():
+            try:
+                updated = update_land_text(project, item_id, text, expected, speaker_id=speaker,
+                    language=language, project_id=project_id, row_only=True, baseline=baseline)
+            except LandTextConflict as exc:
+                raise ProjectOpsError("land_revision_stale", {"current": exc.revision,
+                    "item": _row_projection(item_id, exc.row)}) from exc
+            except ValueError as exc:
+                raise ProjectOpsError("land_write_rejected", {"detail": str(exc)}) from exc
+            except (OSError, KeyError) as exc:
+                if isinstance(exc, KeyError) and exc.args == (item_id,):
+                    raise ProjectOpsError("land_item_unknown", {"item_id": item_id}) from exc
+                raise ProjectOpsError("land_write_failed", {"detail": str(exc)}) from exc
+            return {"revision": updated["revision"], "item": _row_projection(item_id, updated["items"][item_id])}
+
+        if reply is None:
+            return work()
+        self._queue_audio_io(work, lambda result: result, reply, "land_write_failed")
 
     # ---- 台词表往返（第二批）：预览 / 采用 / 保存 ---------------------------------
     #
@@ -1564,7 +1578,8 @@ class LandOps:
 
     @staticmethod
     def _event_context(project, item):
-        return {"project_path": str(Path(project).resolve()),
+        return {"lyrics_language": str(item.get("lyrics_language") or ""),
+                "project_path": str(Path(project).resolve()),
                 "project_id": str(item.get("project_id") or ""),
                 "language": str(item.get("language") or ""),
                 "speaker_id": str(item.get("speaker_id") or "")}
@@ -1695,6 +1710,11 @@ class LandOps:
         if row.get("source_speaker_id"):
             frozen["source_speaker_id"] = row["source_speaker_id"]
         frozen["replace_current_only"] = True
+        if row.get("current_audio"):
+            from voicepack_backend.audio_tracks import get_locked_track_record
+            prior = get_locked_track_record(project, self._audio_item(row)) or {}
+            frozen["prior_track"] = [prior.get("base_id", ""), prior.get("edit_revision", 0)]
+            frozen["prior_gain_db"] = prior.get("gain_db", 0)
         if self.flow is None:
             raise ProjectOpsError("service_not_ready", {})
         settings = self._audio_settings(project)
@@ -2517,12 +2537,6 @@ class LandOps:
             "error": saved.get("reason") or failure.get("error", "")}
 
     def audio_retry(self, payload):
-        from voicepack_backend.audio_export import item_export_key
-        from voicepack_backend.audio_tracks import get_locked_track_record
-        from voicepack_backend.storage import object_hash
-        from voicepack_backend.audio_export import _manual_item_scope
-        from voicepack_backend.tool_paths import get_tool_paths
-
         project = self._project_path()
         expected = self._completion_expected(payload)
         store = self._initialized_store(project)
@@ -2532,7 +2546,15 @@ class LandOps:
         item_id = payload.get("item_id")
         if not isinstance(item_id, str) or not item_id:
             raise ProjectOpsError("bad_params", {"field": "item_id"})
-        row = self._row_or_fail(store, item_id)
+        return self._retry_audio_row(project, self._row_or_fail(store, item_id))
+
+    def _retry_audio_row(self, project, row):
+        from voicepack_backend.audio_export import item_export_key
+        from voicepack_backend.audio_tracks import get_locked_track_record
+        from voicepack_backend.storage import object_hash
+        from voicepack_backend.audio_export import _manual_item_scope
+        from voicepack_backend.tool_paths import get_tool_paths
+
         item = self._audio_item(row)
         if not item or get_locked_track_record(project, item):
             raise ProjectOpsError("land_audio_retry_not_allowed", {"detail": "只可重试尚未进入音轨的当前失败来源；已锁定基底不会重新处理"})
@@ -2559,23 +2581,25 @@ class LandOps:
         if not job:
             raise ProjectOpsError("land_audio_retry_not_allowed", {"detail": "处理请求未启动；原来源和错误记录保留"})
         self._retry_jobs[key] = {"job_id": job, "signature": signature}
-        self._jobs[job] = item_id
+        self._jobs[job] = item["item_id"]
         return {**context, "job_id": job, "state": "preparing", "joined": False}
 
-    def _register_sources(self, project, specs, expected):
+    @staticmethod
+    def _register_sources(project, specs, expected, *, locked_track_settings=None, ffmpeg_path=None):
         """批量登记来源（复制/分配用）：先冻结全部字节，再一次 CAS 提交。"""
-        from voicepack_backend.land_voicepack import register_land_sources
+        from voicepack_backend.land_voicepack import load_land_store_raw, register_land_sources
 
         try:
-            return register_land_sources(project, specs, expected)
+            return register_land_sources(project, specs, expected,
+                locked_track_settings=locked_track_settings, ffmpeg_path=ffmpeg_path)
         except ValueError as exc:
-            # 锁内 CAS 输了与「来源本身不合法」要分开：先看修订是否已变。
-            current = _int(self._load(project).get("revision"))
+            # Read the frozen project, never the session active when the worker returns.
+            current = _int(load_land_store_raw(project, slot_keys=()).get("revision"))
             if current != expected:
-                raise ProjectOpsError("land_revision_stale", {"current": current})
-            raise ProjectOpsError("land_audio_import_failed", {"detail": str(exc)})
+                raise ProjectOpsError("land_revision_stale", {"current": current, "detail": str(exc)}) from exc
+            raise ProjectOpsError("land_audio_import_failed", {"detail": str(exc)}) from exc
         except OSError as exc:
-            raise ProjectOpsError("land_audio_import_failed", {"detail": str(exc)})
+            raise ProjectOpsError("land_audio_import_failed", {"detail": str(exc)}) from exc
 
     def _register_source(self, project, item_id, source_path, kind, expected, metadata=None):
         return self._register_sources(project, [{
@@ -2642,6 +2666,27 @@ class LandOps:
         updated = self._register_source(project, item_id, source, "external", expected, metadata=metadata)
         return self._audio_after_register(project, item_id, updated, settings)
 
+    @staticmethod
+    def _prior_version(project, row):
+        from voicepack_backend.audio_export import item_export_key
+        from voicepack_backend.audio_tracks import read_raw_track_records
+        from voicepack_backend.land_voicepack import track_version
+
+        if not row.get("current_audio"):
+            return None
+        key = item_export_key({"scope": "land", "item_id": row["item_id"]})
+        return track_version(read_raw_track_records(project, (key,)).get(key, {}))
+
+    def _commit_single_track(self, project, item_id, work, reply):
+        def present(updated):
+            result = self._present_locked_tracks(project, updated, (item_id,))
+            return {"revision": result["revision"], "item": result["items"][0], "state": "ready",
+                    "job_id": "", "committed": True}
+
+        if reply is None:
+            return present(work())
+        return self._queue_audio_io(work, present, reply, "land_audio_import_failed")
+
     def audio_silence(self, payload: dict, *, reply=None):
         project = self._project_path()
         item_id = str(payload.get("item_id") or "")
@@ -2673,11 +2718,14 @@ class LandOps:
             return path
 
         if self._uses_atomic_locked_tracks(project):
+            prior = self._prior_version(project, store["items"][item_id])
+
             def work():
                 path = make_silence()
                 try:
                     return self._commit_locked_tracks(project, [{"slot_id": item_id, "source_path": str(path),
-                        "kind": "silence", "speaker_id": speaker, "metadata": {"target_language": language}}],
+                        "kind": "silence", "speaker_id": speaker,
+                        "metadata": {"target_language": language, "prior_track": prior}}],
                         expected, settings)
                 finally:
                     try:
@@ -2686,14 +2734,7 @@ class LandOps:
                     except OSError:
                         pass  # A disposable input cannot turn a committed track into a false failure.
 
-            def present(updated):
-                result = self._present_locked_tracks(project, updated, (item_id,))
-                return {"revision": result["revision"], "item": result["items"][0], "state": "ready",
-                        "job_id": "", "committed": True}
-
-            if reply is None:
-                return present(work())
-            return self._queue_audio_io(work, present, reply, "land_audio_import_failed")
+            return self._commit_single_track(project, item_id, work, reply)
         try:
             path = make_silence()
         except OSError as exc:
@@ -2778,14 +2819,13 @@ class LandOps:
 
     # ---- 复制音轨 / 波形裁剪（第四批 a）---------------------------------------
     #
-    # 复制只搬「已确认音轨的当前剪辑字节」：来源先过 get_track(verify_file=True)
-    # + validate_track_record 两道核验，再以 kind="copy" 走 register_land_sources
-    # （后端 _copy_origin 会再验一次字节与音轨一致），准备走 adopt_preparation
+    # 复制只搬「已确认音轨的当前剪辑字节」。SQLite 项目与批量复制共用
+    # 原子封存，文件与轨道校验在 _copy_origin；旧项目仍走 adopt_preparation
     # —— docs/land_workspace.md：复制不重新归一化、不当作 −10 LUFS 达标。
     # 裁剪在音轨索引上做（不动台词库修订）：selection 是界面波形的比例（0..1），
     # 服务端按「基底经当前剪辑后的时间线」换算成帧——与 Widgets 波形同一坐标系。
 
-    def audio_copy(self, payload: dict) -> dict:
+    def audio_copy(self, payload: dict, *, reply=None):
         project = self._project_path()
         item_id = str(payload.get("item_id") or "")
         source_item_id = str(payload.get("source_item_id") or "")
@@ -2800,35 +2840,40 @@ class LandOps:
         from voicepack_backend.audio_tracks import get_track, validate_track_record
         from voicepack_backend.land_voicepack import land_audio_item
 
-        store = self._initialized_store(project)
+        store = self._initialized_store(project, audio_slots=(item_id, source_item_id))
         if expected != _int(store.get("revision")):
             raise ProjectOpsError("land_revision_stale", {"current": _int(store.get("revision"))})
-        self._row_or_fail(store, item_id)
+        target = self._row_or_fail(store, item_id)
         source_row = self._row_or_fail(store, source_item_id)
         source_item = land_audio_item(source_row)
+        atomic = self._uses_atomic_locked_tracks(project)
         track = None
         if source_item:
             try:
-                track = get_track(project, source_item, verify_file=True)
+                track = get_track(project, source_item, verify_file=not atomic)
             except (OSError, ValueError, KeyError):
                 track = None
         if not source_item or not track:
             raise ProjectOpsError("land_audio_copy_source_not_ready",
                                   {"item_id": source_item_id})
+        spec = self._track_copy_spec(item_id, source_item, track)
+        spec["metadata"]["target_language"] = self._target_language()
+        settings = self._audio_settings(project)
+        if atomic:
+            # _copy_origin verifies the immutable input on the I/O worker.
+            spec["metadata"]["prior_track"] = self._prior_version(project, target)
+            return self._commit_single_track(project, item_id,
+                lambda: self._commit_locked_tracks(project, [spec], expected, settings), reply)
         try:
             validate_track_record(project, track, source_item)
         except (OSError, ValueError, KeyError) as exc:
             raise ProjectOpsError("land_audio_copy_source_not_ready",
                                   {"item_id": source_item_id, "detail": str(exc)})
-
-        spec = {"slot_id": item_id,
-                "source_path": str(track.get("audio_path") or ""),
-                "kind": "copy", "speaker_id": self._session_speaker(),
-                "metadata": {"source_item": source_item, "source_track": track,
-                             "target_language": self._target_language()}}
         updated = self._register_sources(project, [spec], expected)
-        return self._audio_after_register(project, item_id, updated,
-                                          self._audio_settings(project))
+        result = self._audio_after_register(project, item_id, updated, settings)
+        if reply is None:
+            return result
+        reply(result, None)
 
     def _edit_context(self, payload):
         from contextlib import nullcontext
@@ -2898,6 +2943,8 @@ class LandOps:
                         raise ProjectOpsError("land_audio_edit_not_ready", {"item_id": item_id})
                     if any(k in payload and track[k] != payload[k] for k in ("base_id", "edit_revision")):
                         raise ValueError("当前音轨的底稿或裁剪修订已更换，未保存操作")
+                    if "expected_gain_db" in payload and track.get("gain_db", 0) != payload["expected_gain_db"]:
+                        raise ValueError("当前音轨的增益已更换，未保存操作")
                     frames = _edit_frames(track, selection) if operation in ("keep", "remove") else None
                     record = commit_track_edit(project, item, track, operation, frames)
                     state = record["edit_state"]
@@ -2985,7 +3032,7 @@ class LandOps:
 
     def _allocation_plan(self, project, store, family, source_ids, mode):
         from voicepack_backend.land_allocation import build_allocation_plan
-        from voicepack_backend.land_voicepack import land_audio_item
+        from voicepack_backend.land_voicepack import land_audio_item, track_version
         from voicepack_backend.audio_export import item_export_key
         from voicepack_backend.audio_tracks import read_selected_tracks, track_record_is_current
 
@@ -3001,10 +3048,7 @@ class LandOps:
             current = track_record_is_current(track, item)
             if item:
                 occupied.append(identity)
-                track_state.append((identity, item.get("audio_id"),
-                    track.get("base_id") if current else None,
-                    track.get("edit_revision") if current else None,
-                    track.get("export_sha256") if current else None))
+                track_state.append((identity, item.get("audio_id"), track_version(track or {})))
             if identity in selected:
                 if not current:
                     raise ProjectOpsError("land_allocation_source_not_ready", {"item_id": identity})
@@ -3242,11 +3286,15 @@ class LandOps:
                                   {"count": sum(1 for row in plan.assignments
                                                 if row.action == "overwrite")})
         specs = []
+        prior = {key: version for key, _, version in snapshot[-1]}
         for row in plan.assignments:
             if row.action == "keep":
                 continue
             source = sources[row.source_slot_id]
-            specs.append(self._track_copy_spec(row.target_slot_id, source["item"], source["track"]))
+            spec = self._track_copy_spec(row.target_slot_id, source["item"], source["track"])
+            if row.target_slot_id in prior:
+                spec["metadata"]["prior_track"] = prior[row.target_slot_id]
+            specs.append(spec)
         if specs:
             self._allocation_preview = None
         return self._apply_track_copies(project, specs, expected, reply=reply)
@@ -3258,9 +3306,8 @@ class LandOps:
 
     @staticmethod
     def _commit_locked_tracks(project, specs, expected, settings):
-        from voicepack_backend.land_voicepack import register_land_sources
         from voicepack_backend.tool_paths import get_tool_paths
-        return register_land_sources(project, specs, expected,
+        return LandOps._register_sources(project, specs, expected,
             locked_track_settings=settings, ffmpeg_path=str(get_tool_paths().export_ffmpeg))
 
     def _present_locked_tracks(self, project, store, applied):

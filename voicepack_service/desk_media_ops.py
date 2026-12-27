@@ -104,6 +104,7 @@ class DeskMediaOps:
         if (action == "overwrite" and "expected_source" in payload
                 and payload["expected_source"] != material["source"]):
             raise ValueError("绑定的原音轨已更换，请重新确认")
+        saved_operations = material["operations"]
         if "operations" in payload:
             desk.timeline(material["frames"], payload["operations"])
             material["operations"] = payload["operations"]
@@ -127,7 +128,10 @@ class DeskMediaOps:
 
             def rebind(rows):
                 row = rows.get(material_id)
-                if row and row["file_version"] == material["file_version"] and row["source"] == material["source"]:
+                # A newer draft belongs to the old material timeline. Keep it
+                # intact instead of rebasing its cuts onto the just-rendered clip.
+                if (row and row["file_version"] == material["file_version"] and row["source"] == material["source"]
+                        and row["operations"] in (saved_operations, material["operations"])):
                     row.update(new, id=material_id, speech_state=row.get("speech_state", {}))
                     return desk._view(project, row)
                 return desk._view(project, row) if row else None

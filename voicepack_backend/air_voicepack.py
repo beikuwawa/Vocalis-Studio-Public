@@ -7,8 +7,9 @@ project-owned reusable tables use an explicit format and stable trigger keys.
 from voicepack_backend.project_paths import project_descriptor_path, read_project_descriptor
 from voicepack_backend.project_paths import speaker_path, audio_path, lyrics_directory, owned_generated_path, protected_project_roots, project_layout
 from voicepack_backend.project_access import project_writer
-from voicepack_backend.project_paths import LYRICS_WORKBOOK_TITLE, project_record
+from voicepack_backend.project_paths import AIR_LANGUAGES, LYRICS_WORKBOOK_TITLE, project_record
 import copy
+from contextlib import contextmanager
 import csv
 import json
 import os
@@ -25,7 +26,7 @@ from .storage import contained_path, file_hash, object_hash, read_json, safe_id,
 
 STORE_NAME = "air_voicepack.json"
 SCHEMA_VERSION = 1
-LANGUAGES = ("zh", "en", "jp")
+LANGUAGES = ("zh", "en", "jp", "ru")
 TEXT_OVERRIDES = {
     2: "十二点方向", 3: "减速板展开", 4: "注意高度", 9: "六点方向",
     15: "起落架检查", 16: "检查机翼", 18: "临界高度", 19: "最大迎角",
@@ -42,8 +43,8 @@ JAPANESE_TEXT_OVERRIDES = {
 LYRICS_FORMAT = "VocalisStudio.AirLyrics"
 LYRICS_VERSION = 1
 LYRICS_COLUMNS = ("触发键", "文件名", "语言", "生成文本", "原文", "读音", "备注")
-ENABLED_LANGUAGES = ("zh", "jp", "en")
-LANGUAGE_LABELS = {"zh": "中文", "jp": "日语", "en": "英语"}
+ENABLED_LANGUAGES = AIR_LANGUAGES
+LANGUAGE_LABELS = {"zh": "中文", "jp": "日语", "en": "英语", "ru": "俄语"}
 GSV_TARGET_LANGUAGES = {"zh": "all_zh", "jp": "all_ja", "en": "en"}
 ENGLISH_TEXT_SELECTIONS = {
     "vws_attack_air": "target", "vws_critical_angle": "bank angle", "vws_low": "low",
@@ -52,6 +53,8 @@ JAPANESE_TEMPLATE_ID = "VocalisStudio.AirLyrics.JP"
 JAPANESE_TEMPLATE_VERSION = 1
 JAPANESE_TEMPLATE_ENTRIES_SHA256 = "a6ea4bba759cb3df2fac6c23dae8d334295fe45651b15a48f78ec0ed176052b9"
 BUNDLED_TEMPLATES = {
+    "ru": ("VocalisStudio.AirLyrics.RU", 1,
+           "db059d419da9e6ca292a2579f21ccda6098fad00959c654d278b29f944ea5574"),
     "zh": ("VocalisStudio.AirLyrics.ZH", 1,
            "fb2080c4289a4880420dba53dde218a9395767295c3b8cf5bf70cd3c70a83ad2"),
     "jp": (JAPANESE_TEMPLATE_ID, JAPANESE_TEMPLATE_VERSION, JAPANESE_TEMPLATE_ENTRIES_SHA256),
@@ -70,8 +73,13 @@ def _lock(path):
 
 def _language(language):
     if language not in ENABLED_LANGUAGES:
-        raise ValueError("空战台词语言必须为 zh、jp 或 en")
+        raise ValueError("空战台词语言必须为 zh、jp、en 或 ru")
     return language
+
+
+def audio_target_language(language):
+    """Asset metadata only. A production language does not grant a GSV capability."""
+    return GSV_TARGET_LANGUAGES.get(language, language)
 
 
 def _text_issues(text):
@@ -272,6 +280,8 @@ def read_air_mapping(xlsx_path, sheet_name="Sheet1", language="zh"):
         if file_hash(path) != source_hash:
             raise ValueError("读取期间台词表已改变，请重新打开")
         return result
+    if language == "ru":
+        raise ValueError("旧版多语种原表没有俄语列。请导出俄语 Vocalis 适配台词表，填写“生成文本”后再导入。")
     sheet_names, cells = _xlsx_cells(path, sheet_name)
     def value(coordinate):
         return cells.get(coordinate, {}).get("value", "")
@@ -418,7 +428,7 @@ def load_air_snapshot(project_path, *, language=None, slot_ids=None, source_ids=
                 store = merge_air_document(store, audio)
             if project_layout(project) == 2:
                 from .project_relocation import audio_item_view, project_path_context
-                # 三个语种 × 每个条目的 current_audio 有 5 个地址字段；整批共用一份
+                # 每个语种 × 每个条目的 current_audio 有 5 个地址字段；整批共用一份
                 # 描述符/迁移证明快照并在读完回验，不再逐字段重读（第六批 A2 同口径）。
                 context = project_path_context(project)
                 for partition in store["languages"].values():
@@ -752,7 +762,7 @@ def ensure_air_language(project_path, language="zh", expected_project_id=None, t
         store.setdefault("sources", []).append(source)
         if (file_hash(path) if path.is_file() else None) != existing_sha:
             raise ValueError("空战台词在初始化期间被其他窗口或进程更改，请重试；本次未覆盖")
-        return save_air_store(project, store)
+        return save_air_store(project, store, language=language, slot_ids=order)
 
 
 @project_writer('project_path')
@@ -926,10 +936,22 @@ def draft_all_boundary(project, row, language):
     return {"path": str(expected), "fingerprint": stamp}
 
 
+@contextmanager
+def _discard_unregistered_copy(project, source_id, mode, frozen):
+    """A competing edit can win during the copy. Never unlink shared or committed bytes."""
+    try:
+        yield
+    except BaseException:
+        from .land_voicepack import _discard_staged_sources
+        _discard_staged_sources(project, [dict(frozen, source_id=source_id, source_storage=mode)], air=True)
+        raise
+
+
 @project_writer("project")
 def register_air_external_source(project, trigger_id, source_path, speaker_id, *, language="zh",
         expected_text_revision, expected_audio_id, metadata=None, source_kind="external", cancelled=None,
-        replace_current_only=False, desk_registration=None, add_kill_effect=False):
+        replace_current_only=False, desk_registration=None, add_kill_effect=False,
+        expected_track=None, expected_gain_db=None):
     """CAS one registered source into an air slot; never manufacture inference.
 
     Returned ``external_summary.item`` is passed to the existing coordinator's
@@ -956,8 +978,8 @@ def register_air_external_source(project, trigger_id, source_path, speaker_id, *
     if replace_current_only and not (metadata.get("completed_export") or
                                      (source_kind == "external" and metadata.get("production_draft") is True)):
         raise ValueError("Current-only replacement requires exact completion proof or an explicit draft")
-    target_language = metadata.get("target_language") or GSV_TARGET_LANGUAGES[language]
-    if target_language != GSV_TARGET_LANGUAGES[language]:
+    target_language = audio_target_language(language)
+    if metadata.get("target_language") and metadata["target_language"] != target_language:
         raise ValueError("空战来源目标语言与制作语言不一致")
     path = project_record(root, STORE_NAME)
     def target(store):
@@ -973,17 +995,18 @@ def register_air_external_source(project, trigger_id, source_path, speaker_id, *
                 or (row.get("current_audio") or {}).get("audio_id", "") != expected_audio_id
                 or metadata.get("text", row.get("text")) != row.get("text")):
             raise ValueError("当前空战条目或文本修订已改变，音频未覆盖新内容")
+        if row.get("pending_generated_audio"):
+            raise ValueError("当前空战槽位已有待处理音频，请完成后重新确认")
         validate_filename(row["filename"])
         return row
     with _lock(path):
-        target(load_air_store(root))
+        current_row = target(load_air_store(root, language=language, slot_ids=[trigger_id]))
     source_id = uuid.uuid4().hex
     source, _ = _regular_file(source_path)
     if "completed_export" in metadata:
         if source_kind != "external":
             raise ValueError("已有目录成品证明仅可用于外部来源")
         from .land_audio import validate_completed_export_registration
-        current_row = target(load_air_store(root, language=language, slot_ids=[trigger_id]))
         validate_completed_export_registration(root, current_row, source, speaker_id, metadata["completed_export"])
     if source_kind == "silence" and compact.enabled(root):
         specification = _source_info(source, "silence", cancelled=cancelled)
@@ -1006,12 +1029,30 @@ def register_air_external_source(project, trigger_id, source_path, speaker_id, *
         raise ValueError("未处理的导入副本已改变，未采用新版本或累计加工处理结果")
     if cancelled and cancelled():
         raise InterruptedError("空战音频接入已取消；原条目保留")
-    with _lock(path):
+    # The immutable copy may be large. Do not hold the slot authority while
+    # reading it. Recheck only the confirmed destination in the write snapshot.
+    if (file_hash(frozen["destination"]) != frozen["sha256"]
+            or _source_info(frozen["destination"], source_kind, cancelled=cancelled) != frozen["specification"]):
+        raise ValueError("空战音频副本提交前已改变，原条目保留")
+    with _discard_unregistered_copy(root, source_id, mode, frozen), _lock(path), audio_state.transaction(root) as db:
         store = load_air_store(root, language=language, slot_ids=[trigger_id])
         row = target(store)
-        if (file_hash(frozen["destination"]) != frozen["sha256"]
-                or _source_info(frozen["destination"], source_kind, cancelled=cancelled) != frozen["specification"]):
-            raise ValueError("空战音频副本提交前已改变，原条目保留")
+        prior = {}
+        if expected_audio_id:
+            key = "air:" + language + ":" + trigger_id
+            if db is not None:
+                # Do not acquire the track publication lock inside SQLite.
+                previous = audio_state.read_index(root, "tracks", keys={"records": [key]})["records"].get(key)
+            else:
+                from .audio_tracks import read_raw_track_records
+                previous = read_raw_track_records(root, [key]).get(key)
+            if previous and (previous.get("source_item") or previous).get("audio_id") == expected_audio_id:
+                prior = previous
+        version = [prior.get("base_id", ""), prior.get("edit_revision", 0)]
+        gain = prior.get("gain_db", 0)
+        if ((expected_track is not None and expected_track != version)
+                or (expected_gain_db is not None and expected_gain_db != gain)):
+            raise ValueError("空战目标音轨的底稿、剪辑或增益已改变，请重新确认")
         registered_path = internal_reference(root, frozen["destination"])
         if metadata.get("production_draft") is True:
             metadata["draft_all_boundary"] = draft_all_boundary(root, row, language)
@@ -1033,12 +1074,8 @@ def register_air_external_source(project, trigger_id, source_path, speaker_id, *
         if desk_registration is not None:
             desk_registration.stage(row, record)
         elif staged:
-            from .audio_tracks import read_selected_tracks
-            key = "air:" + language + ":" + trigger_id
-            prior = read_selected_tracks(root, [key]).get(key)
-            if prior and prior.get("audio_id") == expected_audio_id:
-                record["replace_prior_track"] = [prior["base_id"], prior.get("edit_revision", 0)]
             record.update(replace_current_only=True, replace_prior_audio_id=expected_audio_id,
+                          replace_prior_track=version, replace_prior_gain_db=gain,
                           preserve_prior_audio=not replace_current_only)
             row["pending_generated_audio"] = copy.deepcopy(record)
         else:
@@ -1162,7 +1199,8 @@ def apply_air_task_result(project_path, request, result, language="zh"):
             if not replacing:
                 item["history"].append(record)
             current = item.get("current_audio") or {}
-            if (item["text"] != snapshot["text"] or item["text_revision"] != snapshot.get("text_revision") or
+            if (item.get("pending_generated_audio")
+                    or item["text"] != snapshot["text"] or item["text_revision"] != snapshot.get("text_revision") or
                     current.get("audio_id", "") != snapshot.get("prior_audio_id", "")):
                 record["conflict"] = "任务提交后文本或当前音频已改变，保留结果但未替换"
                 summary["conflicts"].append(key)
@@ -1171,6 +1209,8 @@ def apply_air_task_result(project_path, request, result, language="zh"):
                     record.update(replace_current_only=True, replace_prior_audio_id=snapshot.get("prior_audio_id", ""))
                     if "prior_track" in snapshot:
                         record["replace_prior_track"] = snapshot["prior_track"]
+                    if "prior_gain_db" in snapshot:
+                        record["replace_prior_gain_db"] = snapshot["prior_gain_db"]
                     if snapshot.get("preserve_prior_audio"):
                         record["preserve_prior_audio"] = True
                     item["pending_generated_audio"] = record

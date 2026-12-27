@@ -95,6 +95,8 @@ Item {
     }
 
     function removeKillEffect(itemId) {
+        removeKill.targetSlot = page.controller.airManualTarget(itemId)
+        if (!removeKill.targetSlot.item_id) return
         removeKill.itemId = itemId
         removeKill.project = Shell.client.openedPath
         removeKill.language = controller.language
@@ -103,11 +105,13 @@ Item {
 
     FxDialog {
         id: removeKill
+        property var targetSlot
         property string itemId
         property string project
         property string language
         width: Math.min(400, page.width - 24)
         danger: true
+        onEscapePressed: removeKill.close()
         title: "移除 " + removeKill.itemId + ".wav？"
         description: "已导出的 WAV 会保留。如需从打包中移除，请移出对应的正式成品。"
         actions: [
@@ -120,7 +124,7 @@ Item {
                 label: "移除"
                 onActivated: {
                     if (removeKill.project === Shell.client.openedPath && removeKill.language === page.controller.language)
-                        page.controller.removeKillEffect(removeKill.itemId)
+                        page.controller.removeKillEffect(removeKill.itemId, removeKill.targetSlot)
                     removeKill.close()
                 }
             }
@@ -132,6 +136,10 @@ Item {
     }
 
     function openSlotAudio(itemId) {
+        if (page.controller.category === "air") {
+            audioDialog.targetSlot = page.controller.airManualTarget(itemId)
+            if (!audioDialog.targetSlot.item_id) return
+        }
         audioDialog.boundItemId = itemId
         audioDialog.boundLanguage = page.controller.language
         audioDialog.boundProjectPath = Shell.client.openedPath
@@ -201,6 +209,7 @@ Item {
         title: I18n.text("air.drop.replace_title")
         description: page.controller.selectedFilename + "\n" + I18n.text("air.drop.replace_hint")
         onOpened: cancelDrop.forceActiveFocus()
+        onEscapePressed: page.controller.finishAirDrop(false)
         onClosed: page.controller.finishAirDrop(false)
         actions: [
             FxButton {
@@ -235,6 +244,7 @@ Item {
 
     FileDialog {
         id: audioDialog
+        property var targetSlot: ({})
         property string boundItemId: ""
         property string boundProjectPath: ""
         property string boundLanguage: ""
@@ -242,17 +252,23 @@ Item {
         nameFilters: [I18n.language !== "" ? I18n.text("land.audio.filter") : ""]
         fileMode: FileDialog.OpenFile
         onAccepted: {
-            if (page.controller.toolsWorkflow) {
-                if (boundItemId && boundProjectPath === Shell.client.openedPath && boundLanguage === page.controller.language) {
-                    if (page.controller.category === "land") page.controller.dropLandRow(boundItemId, selectedFile)
-                    else page.controller.dropAirRow(boundItemId, selectedFile)
+            if (boundItemId && boundProjectPath === Shell.client.openedPath && boundLanguage === page.controller.language) {
+                if (page.controller.category === "air") {
+                    if (page.controller.toolsWorkflow || boundItemId === page.controller.selectedItemId)
+                        page.controller.dropAirRow(boundItemId, selectedFile, targetSlot)
+                } else if (page.controller.toolsWorkflow) {
+                    page.controller.dropLandRow(boundItemId, selectedFile)
+                } else if (boundItemId === page.controller.selectedItemId) {
+                    page.controller.importAudio(selectedFile)
                 }
-            } else if (!boundItemId || (boundItemId === page.controller.selectedItemId && boundProjectPath === Shell.client.openedPath)) {
-                page.controller.importAudio(selectedFile)
             }
             boundItemId = ""
+            targetSlot = ({})
         }
-        onRejected: boundItemId = ""
+        onRejected: {
+            boundItemId = ""
+            targetSlot = ({})
+        }
     }
 
     // 覆盖确认：目标已存在时控制器只回文件名与 SHA，确认后才写。

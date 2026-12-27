@@ -46,6 +46,8 @@ Python、PySide6、Torch、CUDA、BigVGAN 及其他外部包／语言资源各�
 
 按同一用户授权随附的英语审核正文与触发映射为 `voicepack_backend/data/air_lyrics_en_v1.json`，来源和校验见 `docs/air_english_validation.md`；同样不包含原工作簿或个人音频，不新增授权范围或开源许可证。
 
+空战俄语表 `voicepack_backend/data/air_lyrics_ru_v1.json` 由 RITA 素材语音识别和用户确认的补译组成，仅含生成文本与触发映射。部分台词经过补译，不能全部视为官方原句。不随附 RITA 原始音频，不授予原素材的再分发许可。
+
 陆战 `voicepack_backend/data/land_lyrics_v13.json` 仅包含本次用户确认工作簿的1103个精确槽位、中文说明和明确家族关系，用户台词均留空；不含原工作簿、个人音频或模型。来源SHA及身份见 `docs/land_workspace.md`。它是应用识别资源，不新增游戏素材再分发授权或自研开源许可证；打包分享前仍须核对使用权限。
 
 ## AimerWT 作品资料协议适配

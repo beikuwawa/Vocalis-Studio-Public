@@ -1,0 +1,338 @@
+{
+  "schema_version": 1,
+  "template_id": "VocalisStudio.AirLyrics.RU",
+  "template_version": 1,
+  "language": "ru",
+  "entries_sha256": "db059d419da9e6ca292a2579f21ccda6098fad00959c654d278b29f944ea5574",
+  "source": {
+    "review_basis": "RITA 素材 ASR 加用户确认的补译，非全部官方原句",
+    "generation_text_only": true
+  },
+  "entries": [
+    {
+      "trigger_id": "vws_ahead",
+      "filename": "vws_ahead.wav",
+      "text": "Прямо."
+    },
+    {
+      "trigger_id": "vws_airbrake",
+      "filename": "vws_airbrake.wav",
+      "text": "Включено воздушное торможение."
+    },
+    {
+      "trigger_id": "vws_altitude",
+      "filename": "vws_altitude.wav",
+      "text": "Высота."
+    },
+    {
+      "trigger_id": "vws_attack_air",
+      "filename": "vws_attack_air.wav",
+      "text": "Атака БРЛС."
+    },
+    {
+      "trigger_id": "vws_attack_gepard",
+      "filename": "vws_attack_gepard.wav",
+      "text": "Атака «Гепард»."
+    },
+    {
+      "trigger_id": "vws_attack_sam",
+      "filename": "vws_attack_sam.wav",
+      "text": "Атака ЗРК."
+    },
+    {
+      "trigger_id": "vws_attack_stinger",
+      "filename": "vws_attack_stinger.wav",
+      "text": "Атака «Стингер»."
+    },
+    {
+      "trigger_id": "vws_behind",
+      "filename": "vws_behind.wav",
+      "text": "Сзади."
+    },
+    {
+      "trigger_id": "vws_bingo",
+      "filename": "vws_bingo.wav",
+      "text": "Рубеж возврата."
+    },
+    {
+      "trigger_id": "vws_caution",
+      "filename": "vws_caution.wav",
+      "text": "Внимание."
+    },
+    {
+      "trigger_id": "vws_chaff_flare",
+      "filename": "vws_chaff_flare.wav",
+      "text": "Сброс ловушек."
+    },
+    {
+      "trigger_id": "vws_chaff_flare_low",
+      "filename": "vws_chaff_flare_low.wav",
+      "text": "Малый остаток ловушек."
+    },
+    {
+      "trigger_id": "vws_check_fuel",
+      "filename": "vws_check_fuel.wav",
+      "text": "Проверь запас топлива."
+    },
+    {
+      "trigger_id": "vws_check_gear",
+      "filename": "vws_check_gear.wav",
+      "text": "Проверь шасси."
+    },
+    {
+      "trigger_id": "vws_check_mech",
+      "filename": "vws_check_mech.wav",
+      "text": "Проверь механизацию."
+    },
+    {
+      "trigger_id": "vws_counter",
+      "filename": "vws_counter.wav",
+      "text": "Выпусти ловушки."
+    },
+    {
+      "trigger_id": "vws_critical_altitude",
+      "filename": "vws_critical_altitude.wav",
+      "text": "Высота опасная."
+    },
+    {
+      "trigger_id": "vws_critical_angle",
+      "filename": "vws_critical_angle.wav",
+      "text": "Предельный угол атаки."
+    },
+    {
+      "trigger_id": "vws_critical_engine_vibration",
+      "filename": "vws_critical_engine_vibration.wav",
+      "text": "Повышенная вибрация двигателя."
+    },
+    {
+      "trigger_id": "vws_critical_left_engine_vibration",
+      "filename": "vws_critical_left_engine_vibration.wav",
+      "text": "Повышенная вибрация левого двигателя."
+    },
+    {
+      "trigger_id": "vws_critical_right_engine_vibration",
+      "filename": "vws_critical_right_engine_vibration.wav",
+      "text": "Повышенная вибрация правого двигателя."
+    },
+    {
+      "trigger_id": "vws_critical_speed",
+      "filename": "vws_critical_speed.wav",
+      "text": "Скорость предельная."
+    },
+    {
+      "trigger_id": "vws_dangerous_close",
+      "filename": "vws_dangerous_close.wav",
+      "text": "Опасное сближение."
+    },
+    {
+      "trigger_id": "vws_dangerous_vibration",
+      "filename": "vws_dangerous_vibration.wav",
+      "text": "Опасная вибрация."
+    },
+    {
+      "trigger_id": "vws_decrease_engine_rpm",
+      "filename": "vws_decrease_engine_rpm.wav",
+      "text": "Убери обороты двигателя."
+    },
+    {
+      "trigger_id": "vws_decrease_left_engine_rpm",
+      "filename": "vws_decrease_left_engine_rpm.wav",
+      "text": "Убери обороты левого двигателя."
+    },
+    {
+      "trigger_id": "vws_decrease_right_engine_rpm",
+      "filename": "vws_decrease_right_engine_rpm.wav",
+      "text": "Убери обороты правого двигателя."
+    },
+    {
+      "trigger_id": "vws_eject",
+      "filename": "vws_eject.wav",
+      "text": "Катапультируйся."
+    },
+    {
+      "trigger_id": "vws_engine_failure",
+      "filename": "vws_engine_failure.wav",
+      "text": "Отказ двигателя."
+    },
+    {
+      "trigger_id": "vws_engine_fire",
+      "filename": "vws_engine_fire.wav",
+      "text": "Пожар двигателя."
+    },
+    {
+      "trigger_id": "vws_engine_fire_left",
+      "filename": "vws_engine_fire_left.wav",
+      "text": "Пожар левого двигателя."
+    },
+    {
+      "trigger_id": "vws_engine_fire_right",
+      "filename": "vws_engine_fire_right.wav",
+      "text": "Пожар правого двигателя."
+    },
+    {
+      "trigger_id": "vws_engine_overheat",
+      "filename": "vws_engine_overheat.wav",
+      "text": "Перегрев двигателя."
+    },
+    {
+      "trigger_id": "vws_fire",
+      "filename": "vws_fire.wav",
+      "text": "Пожар. Внимание на табло."
+    },
+    {
+      "trigger_id": "vws_fuel_low",
+      "filename": "vws_fuel_low.wav",
+      "text": "Предельный остаток топлива."
+    },
+    {
+      "trigger_id": "vws_gear_down",
+      "filename": "vws_gear_down.wav",
+      "text": "Выпусти шасси."
+    },
+    {
+      "trigger_id": "vws_generator_failure",
+      "filename": "vws_generator_failure.wav",
+      "text": "Отказ генератора."
+    },
+    {
+      "trigger_id": "vws_high",
+      "filename": "vws_high.wav",
+      "text": "Выше."
+    },
+    {
+      "trigger_id": "vws_hydrosystem_failure",
+      "filename": "vws_hydrosystem_failure.wav",
+      "text": "Отказ гидросистемы."
+    },
+    {
+      "trigger_id": "vws_increase_engine_rpm",
+      "filename": "vws_increase_engine_rpm.wav",
+      "text": "Увеличь обороты."
+    },
+    {
+      "trigger_id": "vws_jammer",
+      "filename": "vws_jammer.wav",
+      "text": "Включи помеху."
+    },
+    {
+      "trigger_id": "vws_left",
+      "filename": "vws_left.wav",
+      "text": "Слева."
+    },
+    {
+      "trigger_id": "vws_left_engine_failure",
+      "filename": "vws_left_engine_failure.wav",
+      "text": "Отказ левого двигателя."
+    },
+    {
+      "trigger_id": "vws_left_engine_overheat",
+      "filename": "vws_left_engine_overheat.wav",
+      "text": "Перегрев левого двигателя."
+    },
+    {
+      "trigger_id": "vws_left_generator_failure",
+      "filename": "vws_left_generator_failure.wav",
+      "text": "Отказ левого генератора."
+    },
+    {
+      "trigger_id": "vws_lock",
+      "filename": "vws_lock.wav",
+      "text": "Пуск разрешён."
+    },
+    {
+      "trigger_id": "vws_lock_cockpit",
+      "filename": "vws_lock_cockpit.wav",
+      "text": "Запри фонарь."
+    },
+    {
+      "trigger_id": "vws_low",
+      "filename": "vws_low.wav",
+      "text": "Ниже."
+    },
+    {
+      "trigger_id": "vws_main_gearbox_failure",
+      "filename": "vws_main_gearbox_failure.wav",
+      "text": "Отказ главного редуктора."
+    },
+    {
+      "trigger_id": "vws_missile",
+      "filename": "vws_missile.wav",
+      "text": "Ракета."
+    },
+    {
+      "trigger_id": "vws_missile_launch",
+      "filename": "vws_missile_launch.wav",
+      "text": "Пуск ракеты."
+    },
+    {
+      "trigger_id": "vws_out",
+      "filename": "vws_out.wav",
+      "text": "Запас исчерпан."
+    },
+    {
+      "trigger_id": "vws_over_g",
+      "filename": "vws_over_g.wav",
+      "text": "Предельная перегрузка."
+    },
+    {
+      "trigger_id": "vws_pull_up",
+      "filename": "vws_pull_up.wav",
+      "text": "Переведи в набор."
+    },
+    {
+      "trigger_id": "vws_right",
+      "filename": "vws_right.wav",
+      "text": "Справа."
+    },
+    {
+      "trigger_id": "vws_right_engine_failure",
+      "filename": "vws_right_engine_failure.wav",
+      "text": "Отказ правого двигателя."
+    },
+    {
+      "trigger_id": "vws_right_engine_overheat",
+      "filename": "vws_right_engine_overheat.wav",
+      "text": "Перегрев правого двигателя."
+    },
+    {
+      "trigger_id": "vws_right_generator_failure",
+      "filename": "vws_right_generator_failure.wav",
+      "text": "Отказ правого генератора."
+    },
+    {
+      "trigger_id": "vws_roll_left",
+      "filename": "vws_roll_left.wav",
+      "text": "Крен налево."
+    },
+    {
+      "trigger_id": "vws_roll_right",
+      "filename": "vws_roll_right.wav",
+      "text": "Крен направо."
+    },
+    {
+      "trigger_id": "vws_tailrotor_gearbox_failure",
+      "filename": "vws_tailrotor_gearbox_failure.wav",
+      "text": "Отказ рулевого редуктора."
+    },
+    {
+      "trigger_id": "vws_warning",
+      "filename": "vws_warning.wav",
+      "text": "Предупреждение."
+    },
+    {
+      "trigger_id": "radar_lock",
+      "filename": "radar_lock.wav",
+      "text": "Захват РЛС противника."
+    },
+    {
+      "trigger_id": "missile_launch",
+      "filename": "missile_launch.wav",
+      "text": "Приближается ракета."
+    },
+    {
+      "trigger_id": "vws_low_consumables",
+      "filename": "vws_low_consumables.wav",
+      "text": "Малая высота."
+    }
+  ]
+}

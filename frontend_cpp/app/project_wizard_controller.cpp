@@ -177,7 +177,8 @@ bool ProjectWizardController::canContinue() const {
   if (id == QLatin1String("category")) return category_ == QLatin1String("air") || category_ == QLatin1String("land");
   if (id == QLatin1String("name")) return !name_.trimmed().isEmpty() && QDir::isAbsolutePath(parent_path_);
   if (id == QLatin1String("language")) return !language_.trimmed().isEmpty() && (workflow_ != QLatin1String("tools")
-                    || QStringList{QStringLiteral("zh"), QStringLiteral("jp"), QStringLiteral("en")}.contains(language_));
+                    || QStringList{QStringLiteral("zh"), QStringLiteral("jp"), QStringLiteral("en")}.contains(language_)
+                    || (category_ == QLatin1String("air") && language_ == QLatin1String("ru")));
   if (id == QLatin1String("speakers")) {
     QSet<QString> names;
     for (const auto& value : speakers_.values()) {
@@ -243,6 +244,7 @@ void ProjectWizardController::begin(const QString& workflow) {
 void ProjectWizardController::edited() { dirty_ = true; error_.clear(); emit changed(); }
 void ProjectWizardController::setCategory(const QString& value) {
   if (!editable() || (value != QLatin1String("air") && value != QLatin1String("land")) || category_ == value) return;
+  if (category_ == QLatin1String("air") && language_ == QLatin1String("ru")) language_.clear();
   category_ = value; step_ = qMin(step_, stepCount() - 1); edited();
 }
 void ProjectWizardController::setName(const QString& value) {

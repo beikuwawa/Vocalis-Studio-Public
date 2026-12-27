@@ -20,6 +20,7 @@ class ProjectPathError(ValueError):
 
 
 COMPACT_PROFILE = "compact-v1"
+AIR_LANGUAGES = ("zh", "jp", "en", "ru")
 LYRICS_WORKBOOK_TITLE = "Vocalis 适配台词表"
 LAND_LYRICS_TEMPLATE = f"{LYRICS_WORKBOOK_TITLE}_陆战.xlsx"
 _STAGE_MARKERS = {".vocalis-migration.json": ".vocalis-migrating-",
@@ -289,7 +290,7 @@ def descriptor_v2(root, descriptor):
     value.setdefault("resources", {name: name if value["layout_version"] == 1 else
         "项目内部/%s/%s" % (role, name) for name, role in RECORDS.items()})
     if value.get("category") == "air":
-        value.setdefault("lyrics_languages", ["zh", "jp", "en"])
+        value.setdefault("lyrics_languages", list(AIR_LANGUAGES))
     return value
 
 
@@ -410,7 +411,7 @@ def audio_path(root, identifier, language, kind):
     config = read_project_descriptor(root)
     prefix = root / "语音"
     if config["category"] == "air":
-        if language not in ("zh", "jp", "en"):
+        if language not in AIR_LANGUAGES:
             raise ProjectPathError("空战制作语言无效")
         prefix /= language
     return prefix / identifier / names[kind]
@@ -444,7 +445,7 @@ def owned_generated_path(root, speaker, path, task_id=None, language=None):
             return path
     tasks = speaker_path(root, speaker, "tasks")
     roots = [tasks / safe_id(task_id) if task_id else tasks]
-    for code in ([language] if language else ("zh", "jp", "en")):
+    for code in ([language] if language else AIR_LANGUAGES):
         generated = audio_path(root, speaker, code, "generated")
         roots.append(generated / safe_id(task_id) if task_id else generated)
     if not any(parent.resolve() in path.parents for parent in roots):
@@ -462,7 +463,7 @@ def speaker_resource_roots(root, identifier):
         return [Path(root).resolve() / "speakers" / safe_id(identifier)]
     return [speaker_path(root, identifier, role) for role in
             ("dataset", "formatted", "models", "training", "tasks", "reference")] + [
-        audio_path(root, identifier, code, kind) for code in ("zh", "jp", "en")
+        audio_path(root, identifier, code, kind) for code in AIR_LANGUAGES
         for kind in ("generated", "tracks", "clips")]
 
 
@@ -506,7 +507,7 @@ def lyrics_directory(root, language=None):
         return root / "台词" / "导入原表"
     if category == "land":
         return root / "台词" / "用户保存的台词表"
-    if language not in ("zh", "jp", "en"):
+    if language not in AIR_LANGUAGES:
         raise ProjectPathError("空战台词语言无效")
     return root / "台词" / language
 
@@ -567,7 +568,7 @@ class ProjectPaths:
             return _inside_resolved(self.root, "speakers/%s/audio/%s" % (speaker, "tracks" if kind == "clips" else kind))
         parts = ["语音"]
         if self.descriptor["category"] == "air":
-            if language not in ("zh", "jp", "en"):
+            if language not in AIR_LANGUAGES:
                 raise ProjectPathError("空战制作语言无效")
             parts.append(language)
         return _inside_resolved(self.root, Path(*parts) / speaker / names[kind])

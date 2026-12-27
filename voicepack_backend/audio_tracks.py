@@ -353,7 +353,7 @@ def _source_guard(project, item):
     return _item_source_guard(project, item)
 
 
-def _validate_source(project, record, item, cancelled=None, *, _land_snapshot=None):
+def _validate_source(project, record, item, cancelled=None, *, _land_snapshot=None, _playback=False):
     if cancelled and cancelled():
         raise AudioExportCancelled("音轨操作已取消")
     item = _scope(item, record)
@@ -365,16 +365,18 @@ def _validate_source(project, record, item, cancelled=None, *, _land_snapshot=No
             or record.get("source_sha256") != item.get("sha256")):
         raise ValueError("音轨处理来源与冻结生成条目不一致")
     registered = None
-    if _land_snapshot is not None and item.get("source_kind") != "generated":
+    if (item.get("scope") == "land" and (_land_snapshot is not None or _playback)
+            and item.get("source_kind") != "generated"):
         from .land_voicepack import validate_land_source
         registered = validate_land_source(project, item, source, record.get("project_id", ""),
-                                          speaker, task, _snapshot=_land_snapshot)
+                                          speaker, task, _snapshot=_land_snapshot, _undo=_land_snapshot is not None,
+                                          _preview=_playback)
     else:
         _validate_item_owner(project, source, item, speaker, task, record.get("project_id", ""))
     # Land imports/copies already check exact bytes and current slot under
     # the source lock in validate_land_source.
     if item.get("scope") != "land" or item.get("source_kind") == "generated":
-        _check_current_source(project, item, source, item["sha256"], None, _land_snapshot=_land_snapshot)
+        _check_current_source(project, item, source, item["sha256"], None, _land_snapshot=_land_snapshot, _playback=_playback)
     raw, raw_sha = _raw_source(project, item, source)
     if not raw.is_file() and record.get("source_adoption"):
         if registered is not None:
@@ -938,13 +940,14 @@ def _bind_prepared_asset(project, item, prepared, record):
 
 def validate_track_record(project, record, item, settings=None, ffmpeg_path=None, *,
                           cancelled=None, require_current=True, verify_file=True, check_gain=False, _index=None,
-                          _land_snapshot=None, _verify_source=True):
+                          _land_snapshot=None, _verify_source=True, _land_preview=False):
     """Verify project lineage and immutable bytes; live settings are irrelevant."""
     project = Path(project).resolve()
     if not track_record_is_current(record, item, verify_file=False):
         raise ValueError("音轨来源、底稿或裁剪修订已改变")
     if _verify_source:
-        _validate_source(project, record, item, cancelled, _land_snapshot=_land_snapshot)
+        _validate_source(project, record, item, cancelled, _land_snapshot=_land_snapshot,
+                         _playback=_land_preview)
     base_id = safe_id(record["base_id"], "底稿 ID")
     compact = _compact_record(project, record)
     owner = (compact_audio.asset_path(project, record["base_sha256"]).parent if compact else
@@ -1031,7 +1034,7 @@ def finish_generated_candidate(project, item, *, commit):
     land = item.get("scope") == "land"
     with _source_guard(project, item):
         if land:
-            project, identity = land_voicepack._project(project, item["project_id"], item["speaker_id"])
+            project, identity, config = land_voicepack._project_context(project, item["project_id"], item["speaker_id"])
             slot_ids = (item["item_id"],)
             store = land_voicepack._read(project, identity, project_audio_paths=False,
                 active_slots=False, audio_slots=slot_ids, slot_keys=slot_ids, source_keys=(), latest_undo=1)
@@ -1049,8 +1052,10 @@ def finish_generated_candidate(project, item, *, commit):
             return False
         if commit:
             current = row.get("current_audio") or {}
-            lyrics = (land_voicepack.land_text_for(row, pending.get("source_speaker_id") or pending.get("speaker_id"),
-                      pending.get("lyrics_language") or pending.get("language")) if land else row)
+            if land:
+                lyrics = land_voicepack.candidate_lyrics(row, pending, config)
+            else:
+                lyrics = row
             if (current.get("audio_id", "") != pending.get("replace_prior_audio_id", "")
                     or lyrics["text_revision"] != pending["text_revision"] or lyrics["text"] != pending["text"]):
                 if "replace_prior_track" in item:
@@ -1064,8 +1069,14 @@ def finish_generated_candidate(project, item, *, commit):
                 if pending.get("preserve_prior_audio") and current and not any(
                         entry.get("audio_id") == current["audio_id"] for entry in row["history"]):
                     row["history"].append(copy.deepcopy(current))
-                pending.setdefault("metadata", {})["draft_all_boundary"] = air_voicepack.draft_all_boundary(
-                    project, row, item["language"])
+                boundary = air_voicepack.draft_all_boundary(project, row, item["language"])
+                if metadata.get("desk_edit"):
+                    changed = metadata.get("completion_observed") != (boundary if boundary["fingerprint"] else None)
+                else:
+                    changed = "draft_all_boundary" in metadata and metadata["draft_all_boundary"] != boundary
+                if changed:
+                    raise GeneratedSlotChanged("处理期间目标成品已改变，请重新确认；已保留当前音轨。")
+                pending.setdefault("metadata", {})["draft_all_boundary"] = boundary
             row.update(current_audio=copy.deepcopy(pending), status="completed", last_error="")
         row.pop("pending_generated_audio", None)
         if land:

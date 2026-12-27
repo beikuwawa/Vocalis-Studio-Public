@@ -101,7 +101,8 @@ void PackController::setActive(bool active) {
 
 bool PackController::setProjectLanguage(const QString& language) {
   if (!client_ || client_->openedCategory() != QLatin1String("air")) return true;
-  if (language != QLatin1String("zh") && language != QLatin1String("jp") && language != QLatin1String("en")) return false;
+  if (language != QLatin1String("zh") && language != QLatin1String("jp")
+      && language != QLatin1String("en") && language != QLatin1String("ru")) return false;
   if (requested_language_ == language) return true;
   if (busy_) return false;
   requested_language_ = language;

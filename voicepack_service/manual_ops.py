@@ -18,6 +18,7 @@ from __future__ import annotations
 import copy
 from pathlib import Path
 
+from voicepack_backend.project_paths import AIR_LANGUAGES
 from voicepack_service.project_ops import ProjectOps, ProjectOpsError
 
 #: 预览记录在服务侧保留的上限（每条一个 dict，几 KB；防止长时间不关面板涨到无限）。
@@ -108,7 +109,7 @@ class ManualOps:
         scope, language = raw.get("scope"), raw.get("language", "")
         if scope not in ("air", "land") or scope != config.get("category"):
             raise ProjectOpsError("tools_manual_context_stale", {})
-        if (not isinstance(language, str) or (scope == "air" and language not in ("zh", "jp", "en"))):
+        if (not isinstance(language, str) or (scope == "air" and language not in AIR_LANGUAGES)):
             raise ProjectOpsError("bad_params", {"field": "language"})
         generation, item_id = raw.get("generation"), raw.get("item_id", "")
         failure_ids, prepared_id = raw.get("failure_ids", []), raw.get("preparation_id", "")

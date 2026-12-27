@@ -38,13 +38,13 @@ class AirWorkspaceContractTests(unittest.TestCase):
             function(*args)
         self.assertEqual(caught.exception.code, code)
 
-    def test_shared_authority_three_languages_and_read_only_get(self):
+    def test_shared_authority_four_languages_and_read_only_get(self):
         path = project_record(self.project, air.STORE_NAME)
         initial = self.ops.store_get(self.payload())
         self.assertFalse(initial["initialized"])
         self.assertEqual(initial["counts"]["total"], 0)
         self.assertFalse(path.exists())
-        for language, target in (("zh", "all_zh"), ("jp", "all_ja"), ("en", "en")):
+        for language, target in (("zh", "all_zh"), ("jp", "all_ja"), ("en", "en"), ("ru", "ru")):
             result = self.ensure(language)
             self.assertTrue(result["initialized"])
             self.assertEqual(result["counts"]["total"], 65)

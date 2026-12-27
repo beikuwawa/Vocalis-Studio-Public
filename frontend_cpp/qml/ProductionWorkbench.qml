@@ -501,7 +501,7 @@ Item {
             objectName: "productionGenerationHint"
             Layout.fillWidth: true
             visible: !page.controller.toolsWorkflow && text.length > 0
-            text: Shell.infer.productionGenerationHint
+            text: page.controller.airGenerationRestriction || Shell.infer.productionGenerationHint
             textFormat: Text.PlainText
             wrapMode: Text.Wrap
             font.pixelSize: Shell.theme.fontCaption
@@ -535,14 +535,15 @@ Item {
             }
             FxComboBox {
                 visible: page.controller.category === "air"
-                Layout.preferredWidth: 132
+                Layout.preferredWidth: page.controller.language === "ru" ? 166 : 132
                 objectName: "productionLanguage"
-                model: [I18n.text("air.language.zh"), I18n.text("air.language.jp"), I18n.text("air.language.en")]
-                currentIndex: page.controller.language === "zh" ? 0 : page.controller.language === "jp" ? 1 : page.controller.language === "en" ? 2 : -1
+                readonly property var codes: ["zh", "jp", "en", "ru"]
+                model: codes.map(code => I18n.text("air.language." + code))
+                currentIndex: codes.indexOf(page.controller.language)
                 label: currentIndex < 0 ? page.controller.language : model[currentIndex]
                 accessibleName: I18n.text("project.workspace.language")
                 enabled: !page.controller.selectionLocked && !page.controller.busy
-                onActivated: function(index) { page.controller.setLanguage(index === 0 ? "zh" : index === 1 ? "jp" : "en") }
+                onActivated: function(index) { page.controller.setLanguage(codes[index]) }
             }
             ProductionTableActions {
                 id: tableActions

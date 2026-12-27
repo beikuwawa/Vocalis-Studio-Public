@@ -143,7 +143,7 @@ class AirSubmissionContractTests(unittest.TestCase):
         self.config.update(category="air", workflow="tools")
         for items, language, field in (([{"text": "x"}], "en", "workflow"),
                                        ([{"text": "x"}] * 2, "en", "items"),
-                                       ([{"text": "x"}], "ru", "language")):
+                                       ([{"text": "x"}], "fr", "language")):
             with self.assertRaises(ProjectOpsError) as error:
                 flow.air_submit(items, language)
             self.assertEqual(error.exception.params["field"], field)

@@ -1217,6 +1217,13 @@ Popup {
                             label: wizard.text("project.wizard.language.jp")
                             onActivated: { Shell.projectWizard.setLanguage("jp"); languagePopup.close() }
                         }
+                        FxButton {
+                            Layout.fillWidth: true
+                            Layout.preferredHeight: 30
+                            visible: Shell.projectWizard.category === "air"
+                            label: wizard.text("project.wizard.language.ru")
+                            onActivated: { Shell.projectWizard.setLanguage("ru"); languagePopup.close() }
+                        }
                     }
                 }
             }
@@ -1225,16 +1232,17 @@ Popup {
                 objectName: "projectWizardToolsLanguage"
                 visible: wizard.toolsWorkflow
                 Layout.fillWidth: true
-                readonly property var codes: ["zh", "en", "jp"]
-                readonly property var labels: [wizard.text("project.wizard.language.zh"),
-                    wizard.text("project.wizard.language.en"), wizard.text("project.wizard.language.jp")]
+                readonly property var codes: Shell.projectWizard.category === "air"
+                    ? ["zh", "en", "jp", "ru"] : ["zh", "en", "jp"]
+                readonly property var labels: codes.map(code => wizard.text("project.wizard.language." + code))
                 model: labels
                 currentIndex: codes.indexOf(Shell.projectWizard.language)
                 label: currentIndex >= 0 ? labels[currentIndex] : wizard.text("project.wizard.language.choose")
                 accessibleName: wizard.text("project.wizard.field.language")
                 onActivated: function(index) { if (index >= 0 && index < codes.length) Shell.projectWizard.setLanguage(codes[index]) }
             }
-            BodyHint { text: wizard.text("project.wizard.language.codes_hint") }
+            BodyHint { text: wizard.text(Shell.projectWizard.category === "air"
+                ? "project.wizard.language.air_codes_hint" : "project.wizard.language.codes_hint") }
         }
     }
     Component {

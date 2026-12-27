@@ -423,9 +423,33 @@
       "en": "Stopped. Added to tracks: {done}. Awaiting manual confirmation: {manual}. Failed: {failed}. Missing text: {missing}. Unprocessed: {remaining}. Review each line and its trigger before export.",
       "ja": "停止しました。反映済み {done} 件、手動確認待ち {manual} 件、失敗 {failed} 件、台詞なし {missing} 件、未処理 {remaining} 件。書き出す前に各音声とトリガーを確認してください。"
     },
-    "这个槽位的台词或音轨已改变。请核对当前内容并重新确认生成。": {
-      "en": "This slot's line or track changed. Review it and confirm generation again.",
-      "ja": "このスロットの台詞またはトラックが変更されました。内容を確認し、生成を再度確定してください。"
+    "GPT-SoVITS 暂不支持俄语生成，请手动导入音频。": {
+      "en": "GPT-SoVITS does not support Russian synthesis. Please import audio manually.",
+      "ja": "GPT-SoVITS はロシア語の音声合成に対応していません。音声を手動で読み込んでください。"
+    },
+    "俄语（Русский）": {
+      "en": "Russian (Русский)",
+      "ja": "ロシア語（Русский）"
+    },
+    "zh 中文    ·    en 英语    ·    jp 日语    ·    ru 俄语": {
+      "en": "zh Chinese    ·    en English    ·    jp Japanese    ·    ru Russian",
+      "ja": "zh 中国語    ·    en 英語    ·    jp 日本語    ·    ru ロシア語"
+    },
+    "空战\n\n使用内置中、日、英、俄台词，可编辑和保存": {
+      "en": "Air\n\nEdit and save built-in Chinese, Japanese, English and Russian lines.",
+      "ja": "空戦\n\n内蔵の中国語・日本語・英語・ロシア語の台詞を編集、保存できます。"
+    },
+    "选择初始制作语种。空战可在制作页切换中、日、英、俄台词，参考语种独立设置。": {
+      "en": "Choose the initial production language. In Air, switch between Chinese, Japanese, English and Russian on the production page. Set the reference language separately.",
+      "ja": "最初の制作言語を選択します。空戦では制作画面で中国語・日本語・英語・ロシア語の台詞を切り替えられます。参照言語は別に設定できます。"
+    },
+    "内置中、日、英、俄台词可用": {
+      "en": "Built-in Chinese, Japanese, English and Russian lines available",
+      "ja": "中国語・日本語・英語・ロシア語の内蔵台詞を利用できます"
+    },
+    "这个槽位的台词或音轨已改变。请核对当前内容并重新确认。": {
+      "en": "This slot's line or track changed. Review it and confirm again.",
+      "ja": "このスロットの台詞またはトラックが変更されました。内容を再度確認してください。"
     },
     "浏览其他模型…": {
       "en": "Browse other models…",

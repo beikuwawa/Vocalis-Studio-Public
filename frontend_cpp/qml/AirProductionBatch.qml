@@ -15,6 +15,7 @@ FxButton {
     objectName: "airProductionBatch"
     tier: "header"
     enabled: controller.hasSession && !controller.toolsWorkflow
+             && (running || finished || !controller.airGenerationRestriction)
     label: running && batch.total ? t("button_progress", {done: batch.completed || 0, total: batch.total})
                                   : (finished ? t("button_result") : t("button"))
     onActivated: {
@@ -137,7 +138,7 @@ FxButton {
                 }
                 FxButton {
                     objectName: "airProductionBatchStart"
-                    visible: dialog.warning; enabled: entry.status === "confirm"
+                    visible: dialog.warning; enabled: entry.status === "confirm" && !entry.controller.airGenerationRestriction
                     label: entry.t("accept")
                     onActivated: entry.controller.confirmProductionBatch()
                 }

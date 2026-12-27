@@ -592,7 +592,12 @@ def _dispatch_audio_desk(conn, state, envelope):
         project = Path(payload["project_path"])
         land_update = {}
 
-        def land_changed(target, candidate_id):
+        def land_changed(target, candidate_id, *, revision=None):
+            if revision is not None:
+                # Stale confirmation before registration: no audio changed.
+                land_update.update(revision=revision, item_id=target["item_id"],
+                                   language=target["language"], material_id=payload["material_id"])
+                return
             # Runs on the existing media worker, after publish or rollback, never on the IPC thread.
             from voicepack_service.land_ops import _land_audio_update
             land_update.update(_land_audio_update(project, target["item_id"], candidate_id),
@@ -600,10 +605,28 @@ def _dispatch_audio_desk(conn, state, envelope):
                                material_id=payload["material_id"], targeted_land_update=True)
 
         def present(result, error):
-            if not land_update and (error or op not in ("desk.media.overwrite", "desk.media.commit")):
+            if op not in ("desk.media.overwrite", "desk.media.commit"):
                 return
             current = _project_ops(state).opened or {}
             if current.get("path") != project or current.get("config", {}).get("project_id") != payload["project_id"]:
+                return
+            if error and not land_update:
+                # A rejected desk candidate may have advanced the air revision.
+                # Invalidate only the confirmed slot. The selected view reads
+                # its current revision via audio.get, never orders hash tokens.
+                target = payload.get("target" if op == "desk.media.commit" else "expected_source") or {}
+                if (isinstance(target, dict) and target.get("category") == "air"
+                        and target.get("project_id") == payload["project_id"] and target.get("item_id")
+                        and target.get("language") and payload.get("material_id")
+                        and current.get("config", {}).get("category") == "air"):
+                    conn.send(build_event("air.audio.changed", {
+                        "project_id": payload["project_id"], "project_path": str(project),
+                        "item_id": target["item_id"], "language": target["language"],
+                        "material_id": payload["material_id"], "state": "error", "has_track": False}))
+                return
+            if land_update and not land_update.get("targeted_land_update"):
+                conn.send(build_event("land.revision.changed", {
+                    **land_update, "project_id": payload["project_id"], "project_path": str(project)}))
                 return
             category = "land" if land_update else result["category"]
             change = land_update or result
@@ -623,8 +646,31 @@ def _dispatch_audio_desk(conn, state, envelope):
                 finally:
                     reply(result, error)
 
-            owner._queue_audio_io(lambda: state.desk_media.run(op, args, check=check, land_changed=land_changed),
-                                  lambda result: result, finished, "audio_desk_error")
+            def work():
+                try:
+                    return state.desk_media.run(op, args, check=check, land_changed=land_changed)
+                except Exception:
+                    # A pre-publication refusal can also race a commit to a
+                    # different slot. Synchronize the lease, never claim audio.
+                    target = args.get("target" if op == "desk.media.commit" else "expected_source") or {}
+                    if (not land_update and op in ("desk.media.commit", "desk.media.overwrite")
+                            and isinstance(target, dict) and target.get("category") == "land"
+                            and target.get("project_id") == args["project_id"]):
+                        from voicepack_backend import audio_state, land_voicepack
+                        try:
+                            check()
+                            if audio_state.enabled(project):
+                                revision = audio_state.read_index(project, "land", keys={})["revision"]
+                            else:
+                                revision = land_voicepack.load_land_store_raw(project)["revision"]
+                            land_changed(target, None, revision=revision)
+                        except (KeyError, OSError, ValueError):
+                            # A closed project or unreadable store cannot supply a
+                            # revision. Preserve the original operation error.
+                            pass
+                    raise
+
+            owner._queue_audio_io(work, lambda result: result, finished, "audio_desk_error")
         _dispatch_track_io(conn, state, envelope, start)
     except ProjectOpsError as exc:
         conn.send(build_rep_err(envelope, exc.code, exc.params))
@@ -645,14 +691,15 @@ def _dispatch_air(conn, state, envelope):
 
     op, payload = envelope["op"], envelope["payload"]
     try:
-        if op in ("air.audio.edit", "air.export.start", "air.export.preview"):
+        if op in ("air.audio.import", "air.audio.edit", "air.export.start", "air.export.preview"):
             ops = _air_audio_ops(state, conn)
-            handler = {"air.audio.edit": ops.audio_edit, "air.export.start": ops.export_start,
+            handler = {"air.audio.import": ops.audio_import, "air.audio.edit": ops.audio_edit,
+                       "air.export.start": ops.export_start,
                        "air.export.preview": ops.export_preview}[op]
             return _dispatch_track_io(conn, state, envelope, handler)
         if op == "air.audio.thumbnails":
             return _dispatch_row_thumbnails(conn, envelope, _air_audio_ops(state, conn))
-        if op.startswith("air.production_batch.") or op in ("air.audio.get", "air.audio.import", "air.audio.generate", "air.audio.retry",
+        if op.startswith("air.production_batch.") or op in ("air.audio.get", "air.audio.generate", "air.audio.retry",
                   "air.export.cancel",
                   "air.completion.start", "air.completion.select", "air.completion.stop"):
             result = _air_audio_ops(state, conn).handle(op, payload)
@@ -966,7 +1013,6 @@ def _dispatch_land(conn, state, envelope):
         "land.store.get": lambda: ops.store_get(payload),
         "land.scope.set": lambda: ops.scope_set(payload),
         "land.store.ensure": lambda: ops.store_ensure(payload),
-        "land.text.set": lambda: ops.text_set(payload),
         "land.lyrics.preview": lambda: ops.lyrics_preview(payload),
         "land.lyrics.presets": lambda: ops.lyrics_presets(payload),
         "land.lyrics.adopt": lambda: ops.lyrics_adopt(payload),
@@ -979,7 +1025,6 @@ def _dispatch_land(conn, state, envelope):
         "land.audio.get": lambda: ops.audio_get(payload),
         "land.audio.import": lambda: ops.audio_import(payload),
         "land.audio.silence": lambda: ops.audio_silence(payload),
-        "land.audio.copy": lambda: ops.audio_copy(payload),
         "land.audio.undo": lambda: ops.audio_undo(payload),
         "land.allocation.preview": lambda: ops.allocation_preview(payload),
         "land.allocation.apply": lambda: ops.allocation_apply(payload),
@@ -991,7 +1036,8 @@ def _dispatch_land(conn, state, envelope):
         "land.export.cancel": lambda: ops.export_cancel(payload),
     }
     handler = handlers.get(op)
-    track_io = {"land.audio.edit": ops.audio_edit, "land.audio.silence": ops.audio_silence,
+    track_io = {"land.text.set": ops.text_set, "land.audio.copy": ops.audio_copy,
+                "land.audio.edit": ops.audio_edit, "land.audio.silence": ops.audio_silence,
                 "land.audio.undo": ops.audio_undo, "land.export.start": ops.export_start,
                 "land.export.preview": ops.export_preview,
                 "land.audio.sync_artillery_coordinates": ops.sync_artillery_coordinates,

@@ -75,6 +75,8 @@ def slot(project, payload, *, use_owner=False):
               "base_id": track.get("base_id", ""), "edit_revision": track.get("edit_revision", 0),
               "gain_db": float(track.get("gain_db", 0)), "text_revision": lyrics["text_revision"],
               "formal_version": ":".join(map(str, observation["fingerprint"])) if observation else ""}
+    if category == "land":
+        target.update(lyrics_speaker_id=assigned or "", lyrics_language=lyrics_language)
     return target, track, observation, store, row
 
 
@@ -112,17 +114,26 @@ class _Registration:
     def __init__(self, material, path, target):
         self.material_id, self.path, self.target = material["id"], path, target
         self.digest = file_hash(path)
+        self.origin = material.get("source") or {}
 
     def proof(self, frozen, project_id, item_id, speaker_id):
         if (self.path != frozen["source"] or self.digest != frozen["sha256"] or
                 (project_id, item_id, speaker_id) != tuple(self.target[k] for k in ("project_id", "item_id", "speaker_id"))):
             raise ValueError("调度台渲染结果已改变，未采用")
-        return {"schema_version": 1, "material_id": self.material_id, "source_sha256": self.digest,
-                "project_id": project_id, "item_id": item_id, "speaker_id": speaker_id}
+        proof = {"schema_version": 1, "material_id": self.material_id, "source_sha256": self.digest,
+                 "project_id": project_id, "item_id": item_id, "speaker_id": speaker_id}
+        if self.origin.get("audio_id") and not self.origin.get("read_only"):
+            proof["source_track"] = {key: self.origin[key] for key in (
+                "speaker_id", "item_id", "audio_id", "base_id", "edit_revision", "gain_db") if key in self.origin}
+        return proof
 
     def stage(self, row, record):
         if row.get("pending_generated_audio"):
             raise ValueError("此槽已有待处理候选，请先处理该候选")
+        if ("lyrics_speaker_id" in self.target
+                and (record["source_speaker_id"], record["lyrics_language"]) !=
+                (self.target["lyrics_speaker_id"], self.target["lyrics_language"])):
+            raise ValueError("目标槽位台词绑定已改变，请重新确认")
         row["pending_generated_audio"] = dict(copy.deepcopy(record), replace_current_only=True,
             preserve_prior_audio=True, replace_prior_audio_id=self.target["audio_id"],
             replace_prior_track=[self.target["base_id"], self.target["edit_revision"]],
@@ -144,51 +155,66 @@ def commit(project, material, target, *, confirm_overwrite, check=None, cancelle
             key, speaker = target["item_id"], target["speaker_id"]
             with guard:
                 latest, _, observation, store, row = slot(project, target)
+                if category == "land" and target is material.get("source") and "lyrics_speaker_id" not in target:
+                    # Pre-125 stored source. Retain all its original guards.
+                    target = dict(target, lyrics_speaker_id=latest["lyrics_speaker_id"],
+                                  lyrics_language=latest["lyrics_language"])
                 if latest != target:
+                    if category == "land" and land_changed is not None:
+                        land_changed(latest, None, revision=store["revision"])
                     raise ValueError("目标槽位的音频、台词或成品已改变，请重新确认")
                 if row.get("pending_generated_audio"):
                     raise ValueError("此槽已有待处理候选，请先处理该候选")
                 if check is not None:
                     check()
-                metadata = {"text": row["text"], "target_language":
-                    {"zh": "all_zh", "jp": "all_ja", "en": "en"}.get(target["language"], target["language"])}
+                language = target["language"]
+                metadata = {"text": row["text"], "target_language": (
+                    air.audio_target_language(language) if category == "air"
+                    else {"zh": "all_zh", "jp": "all_ja", "en": "en"}.get(language, language))}
                 if observation:
                     metadata["completion_observed"] = observation
-                if category == "air":
-                    result = air.register_air_external_source(project, key, output, speaker, language=target["language"],
-                        expected_text_revision=target["text_revision"], expected_audio_id=target["audio_id"],
-                        metadata=metadata, desk_registration=registration)
-                    item = result["external_summary"]["item"]
-                else:
-                    staged = land._stage_source(project, {"slot_id": key, "source_path": output, "kind": "external",
-                                                         "speaker_id": speaker, "metadata": metadata})
-                    try:
-                        result = land._commit_staged_sources(project, store["project_id"], [staged], store["revision"],
-                                                            None, desk_registration=registration)
-                    except BaseException:
-                        land._discard_staged_sources(project, [staged])
-                        raise
-                    item = result["items"][key]["pending_generated_audio"]
-                try:
-                    settings, _ = ExportSettingsStore(project).load()
-                    # The desk render is an edit, not an already prepared track.
-                    prepared = prepare_audio_items([item], project_path=project, project_id=target["project_id"],
-                        speaker_id=speaker, task_id=item["task_id"], settings=settings,
-                        ffmpeg_path=get_tool_paths().export_ffmpeg, cancelled=cancelled)
-                    if not prepared["items"]:
-                        if prepared["cancelled"]:
-                            raise ValueError("调度台入轨处理已取消")
-                        failure = next(iter(prepared["failures"]), {})
-                        raise ValueError(failure.get("error") or "调度台片段未能完成入轨处理")
-                    track = prepared["items"][0]
-                except BaseException:
-                    audio_tracks.finish_generated_candidate(project, item, commit=False)
-                    raise
-                finally:
-                    # Publishing and discarding a staged candidate both advance the land revision.
-                    # Capture the same slot while its source guard is still held.
-                    if category == "land" and land_changed is not None:
+
+            # Do not hold the source lock through the immutable copy and FFmpeg.
+            # Registration rechecks the frozen slot, sealing rechecks the candidate.
+            if category == "air":
+                result = air.register_air_external_source(project, key, output, speaker, language=target["language"],
+                    expected_text_revision=target["text_revision"], expected_audio_id=target["audio_id"],
+                    expected_track=[target["base_id"], target["edit_revision"]], expected_gain_db=target["gain_db"],
+                    metadata=metadata, cancelled=cancelled, desk_registration=registration)
+                return _prepare(project, target, result["external_summary"]["item"], cancelled)
+
+            staged = land._stage_source(project, {"slot_id": key, "source_path": output, "kind": "external",
+                                                  "speaker_id": speaker, "metadata": metadata}, cancelled)
+            try:
+                result = land._commit_staged_sources(project, store["project_id"], [staged], store["revision"],
+                                                     cancelled, desk_registration=registration)
+            except BaseException:
+                land._discard_staged_sources(project, [staged])
+                raise
+            item = result["items"][key]["pending_generated_audio"]
+            try:
+                return _prepare(project, target, item, cancelled)
+            finally:
+                if land_changed is not None:
+                    with guard:
                         land_changed(target, item["audio_id"])
-                new_target = dict(latest, audio_id=item["audio_id"], base_id=track["base_id"],
-                                  edit_revision=track["edit_revision"], gain_db=float(track.get("gain_db", 0)))
-                return new_target, track
+
+
+def _prepare(project, target, item, cancelled):
+    try:
+        settings, _ = ExportSettingsStore(project).load()
+        prepared = prepare_audio_items([item], project_path=project, project_id=target["project_id"],
+            speaker_id=target["speaker_id"], task_id=item["task_id"], settings=settings,
+            ffmpeg_path=get_tool_paths().export_ffmpeg, cancelled=cancelled)
+        if not prepared["items"]:
+            if prepared["cancelled"]:
+                raise ValueError("调度台入轨处理已取消")
+            failure = next(iter(prepared["failures"]), {})
+            raise ValueError(failure.get("error") or "调度台片段未能完成入轨处理")
+        track = prepared["items"][0]
+    except BaseException:
+        audio_tracks.finish_generated_candidate(project, item, commit=False)
+        raise
+    new_target = dict(target, audio_id=item["audio_id"], base_id=track["base_id"],
+                      edit_revision=track["edit_revision"], gain_db=float(track.get("gain_db", 0)))
+    return new_target, track

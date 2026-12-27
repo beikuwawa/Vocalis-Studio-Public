@@ -1,6 +1,6 @@
 """Project-wide export preferences and deterministic, non-game directory routes."""
 from voicepack_backend.project_access import ProjectBusyError, project_writer
-from voicepack_backend.project_paths import project_record, project_layout, protected_project_roots
+from voicepack_backend.project_paths import AIR_LANGUAGES, project_record, project_layout, protected_project_roots
 import copy
 import math
 import tempfile
@@ -104,6 +104,14 @@ def _compact_export(project_path):
     return project_descriptor_path(project_path).is_file() and compact_storage(project_path)
 
 
+def compact_air_root(root, descriptor, language):
+    """Keep the original language at its existing root, isolate other languages."""
+    code = export_language(language)
+    if code not in AIR_LANGUAGES:
+        raise ExportSettingsError("不支持的空战制作语种：" + code)
+    return root if code == export_language(descriptor["language"]) else root / code
+
+
 def export_directory(project_path, config, settings, *, language, task_id=None, air=False):
     root = resolve_export_root(project_path, settings)
     category = config.get("category")
@@ -111,10 +119,13 @@ def export_directory(project_path, config, settings, *, language, task_id=None, 
         raise ExportSettingsError("项目类别无效，不能推测导出目录。")
     if air and category != "air":
         raise ExportSettingsError("空战命名导出仅适用于空战项目。")
-    if _compact_export(project_path):
+    # Callers may pass a session config with the active language substituted.
+    from .project_paths import compact_storage, project_descriptor_path, read_project_descriptor
+    descriptor = read_project_descriptor(project_path) if project_descriptor_path(project_path).is_file() else {}
+    if compact_storage(descriptor=descriptor):
         if not air:
             raise ExportSettingsError("自由合成结果尚未关联制作槽位，不能推测正式成品分组；请先分配到槽位或使用“另存生成音频”。")
-        return root / "all"
+        return compact_air_root(root, descriptor, language) / "all"
     if project_layout(project_path) == 2:
         if category == "air":
             path = root / export_language(language) / "all"
@@ -284,7 +295,7 @@ class ExportSettingsStore:
                 root = resolve_export_root(self.project, settings)
                 if category == "air":
                     roots = [root] if compact_storage(self.project) else [
-                        root / language for language in ("zh", "jp", "en")]
+                        root / language for language in AIR_LANGUAGES]
                     for parent in roots:
                         for name in ("all", "betty", "rita", "xiao906"):
                             (parent / name).mkdir(parents=True, exist_ok=True)

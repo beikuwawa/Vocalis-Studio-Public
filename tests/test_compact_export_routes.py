@@ -25,14 +25,15 @@ class CompactExportRoutes(unittest.TestCase):
     def compact(self, enabled=True):
         return patch("voicepack_backend.project_paths.compact_storage", return_value=enabled, create=True)
 
-    def test_compact_air_default_and_explicit_language_root_do_not_add_languages(self):
+    def test_compact_air_keeps_original_root_and_isolates_switched_languages(self):
         with self.compact():
-            for code in ("zh", "jp", "en", "all_zh", "all_ja"):
-                self.assertEqual(export_directory(self.project, self.config, self.settings,
-                    language=code, air=True), self.project / "导出成品/all")
+            for code, folder in (("zh", ""), ("all_zh", ""), ("jp", "jp"), ("all_ja", "jp"),
+                                 ("en", "en"), ("ru", "ru")):
+                self.assertEqual(export_directory(self.project, dict(self.config, language=code), self.settings,
+                    language=code, air=True), self.project / "导出成品" / folder / "all")
             custom = dict(self.settings, export_root="用户指定的英语 成品")
             self.assertEqual(export_directory(self.project, self.config, custom, language="en", air=True),
-                self.project / "用户指定的英语 成品/all")
+                self.project / "用户指定的英语 成品/en/all")
 
     def test_compact_ensure_only_four_air_directories_and_is_idempotent(self):
         with self.compact():
@@ -42,14 +43,14 @@ class CompactExportRoutes(unittest.TestCase):
         self.assertEqual({path.name for path in (self.project / "导出成品").iterdir()},
             {"all", "betty", "rita", "xiao906"})
 
-    def test_legacy_routes_and_three_language_directories_unchanged(self):
+    def test_legacy_routes_include_each_air_language(self):
         with self.compact(False):
             ExportSettingsStore(self.project).ensure()
             self.assertEqual(export_directory(self.project, self.config, self.settings, language="jp", air=True),
                 self.project / "导出成品/jp/all")
             self.assertEqual(export_directory(self.project, {"category": "land"}, self.settings,
                 language="en", task_id="task1"), self.project / "导出成品/自由合成/task1")
-        self.assertEqual({path.name for path in (self.project / "导出成品").iterdir()}, {"zh", "jp", "en"})
+        self.assertEqual({path.name for path in (self.project / "导出成品").iterdir()}, {"zh", "jp", "en", "ru"})
 
     def test_compact_free_results_need_explicit_mapping_instead_of_guessed_directory(self):
         with self.compact():
@@ -110,8 +111,12 @@ class CompactExportRoutes(unittest.TestCase):
         write_json(self.project / "info/project.json", config)
         (self.project / "project.json").unlink()
         settings, _ = ExportSettingsStore(self.project).ensure()
-        self.assertEqual(export_directory(self.project, config, settings, language="en", air=True),
+        self.assertEqual(export_directory(self.project, config, settings, language="zh", air=True),
             self.project / "导出成品/all")
+        self.assertEqual(export_directory(self.project, config, settings, language="en", air=True),
+            self.project / "导出成品/en/all")
+        self.assertEqual(export_directory(self.project, config, settings, language="ru", air=True),
+            self.project / "导出成品/ru/all")
         with self.assertRaisesRegex(ValueError, "项目配置"):
             resolve_export_root(self.project, dict(settings, export_root="info/不能覆盖"))
 

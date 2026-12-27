@@ -84,7 +84,7 @@ class LyricsPresetTests(unittest.TestCase):
                 self.assertEqual(reopened_ops.lyrics_preview({**args, "path": str(path)})["changed"], 0)
 
     def test_first_save_creates_only_application_preset_folder(self):
-        for category, language in (("land", "en"), ("air", "zh"), ("air", "jp"), ("air", "en")):
+        for category, language in (("land", "en"), ("air", "zh"), ("air", "jp"), ("air", "en"), ("air", "ru")):
             with self.subTest(category=category, language=language):
                 ops, args, snapshot = self.project(category + language, category, language)
                 folder = self.settings / "lyrics_presets" / category

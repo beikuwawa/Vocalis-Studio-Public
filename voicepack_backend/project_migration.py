@@ -13,7 +13,7 @@ import time
 import uuid
 from pathlib import Path
 
-from .project_paths import (ProjectPaths, RECORDS, project_identity, speaker_path,
+from .project_paths import (AIR_LANGUAGES, ProjectPaths, RECORDS, project_identity, speaker_path,
     project_descriptor_path, read_project_descriptor, compact_storage)
 from .storage import read_audio_track_index, read_json, write_json, file_hash, object_hash, utc_now, safe_id, contained_path
 
@@ -122,7 +122,7 @@ def _references(document):
 def _language(request):
     value = request.get("parameters", {}).get("air_voicepack", {}).get("language")
     value = value or request.get("parameters", {}).get("text_lang") or request.get("parameters", {}).get("language")
-    return {"all_zh": "zh", "all_ja": "jp", "ja": "jp", "en": "en", "zh": "zh", "jp": "jp"}.get(value)
+    return {"all_zh": "zh", "all_ja": "jp", "ja": "jp", "en": "en", "zh": "zh", "jp": "jp", "ru": "ru"}.get(value)
 
 
 def _destination(relative, config, task_languages, base_languages, registered_exports, trained_exports=None):
@@ -137,7 +137,7 @@ def _destination(relative, config, task_languages, base_languages, registered_ex
     if parts[0] == "lyrics":
         return Path("台词/导入原表").joinpath(*parts[1:]), "lyrics_source"
     if parts[:2] == ("air_voicepack", "lyrics"):
-        for language in ("zh", "jp", "en"):
+        for language in AIR_LANGUAGES:
             if relative.stem.endswith("_" + language):
                 return Path("台词") / language / relative.name, "lyrics_saved"
     if parts[:2] == ("air_voicepack", "mapping"):
@@ -147,7 +147,7 @@ def _destination(relative, config, task_languages, base_languages, registered_ex
         return Path("项目内部") / role / relative, "processing"
     if parts[0] == ".export-locks":
         return Path("项目内部/导出与分配记录") / relative, "lock"
-    if parts[0] == "exports" and len(parts) >= 4 and parts[1] == "air" and parts[2] in ("zh", "jp", "en"):
+    if parts[0] == "exports" and len(parts) >= 4 and parts[1] == "air" and parts[2] in AIR_LANGUAGES:
         if relative.as_posix() in registered_exports:
             return Path("导出成品") / parts[2] / "all" / Path(*parts[3:]), "registered_export"
         return Path("项目内部/迁移记录/保留原路径") / relative, "unregistered_export"
@@ -179,7 +179,7 @@ def _destination(relative, config, task_languages, base_languages, registered_ex
             kind, identifier = parts[3:5]
             language = (base_languages if kind == "tracks" else task_languages).get((speaker, identifier))
             if kind == "generated" and identifier == "air" and len(parts) > 5:
-                language = parts[5] if parts[5] in ("zh", "jp", "en") else None
+                language = parts[5] if parts[5] in AIR_LANGUAGES else None
             if config["category"] == "air" and not language:
                 return Path("项目内部/迁移记录/保留原路径") / relative, "audio_language_unknown"
             prefix = Path("语音") / language / speaker if config["category"] == "air" else Path("语音") / speaker
@@ -387,7 +387,7 @@ def prepare_staged_descriptor(plan, copy_result):
         proof["origins"].extend(copy.deepcopy(previous.get("origins", [])))
     if config.get("layout_version", 1) == 1:
         proof["directories"].update({"exports": "导出成品", "exports/air": "导出成品"})
-        for language in ("zh", "jp", "en"):
+        for language in AIR_LANGUAGES:
             proof["directories"]["exports/air/" + language] = "导出成品/" + language + "/all"
     for speaker in config["speakers"]:
         sid = safe_id(speaker["id"])
@@ -497,7 +497,7 @@ def execute_migration(plan, *, cancelled=None, progress=None, resume=False):
             # Only create internal output directories. External destinations
             # are left untouched until an explicit export operation.
             if root in export_root.parents and read_json(root / "project.json")["category"] == "air":
-                for language in ("zh", "jp", "en"):
+                for language in AIR_LANGUAGES:
                     for name in ("all", "betty", "rita", "xiao906"):
                         (export_root / language / name).mkdir(parents=True, exist_ok=True)
             _cancel(cancelled)

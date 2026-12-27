@@ -36,6 +36,16 @@ const QStringList& production_audio_states() {
   return states;
 }
 
+bool has_copy_track(const QVariantMap& state) {
+  return !text_of(state, "audio_id").isEmpty() && text_of(state, "audio_status") != QLatin1String("not_generated")
+      && !state.value("bound_track").toList().value(0).toString().isEmpty();
+}
+
+bool air_target_error(const QString& category, const QString& code) {
+  return category == QLatin1String("air")
+      && (code == QLatin1String("air_slot_changed") || code == QLatin1String("land_audio_import_failed"));
+}
+
 QString trigger_slot_label(const QString& filename, const QString& key, bool multi) {
   QString label = QFileInfo(filename).completeBaseName();
   const QString prefix = key + QLatin1Char('_');
@@ -340,7 +350,14 @@ LandController::LandController(ServiceClient* client, I18nCatalog* i18n, QObject
   connect(&thumbnail_timer_, &QTimer::timeout, this, &LandController::readAirThumbnails);
   connect(&rows_, &QAbstractItemModel::modelReset, this, &LandController::rebuildDisplayRows);
   connect(&rows_, &QAbstractItemModel::dataChanged, this,
-          [this](const QModelIndex&, const QModelIndex&, const QList<int>& roles) {
+          [this](const QModelIndex& first, const QModelIndex&, const QList<int>& roles) {
+            if (category_ == QLatin1String("land") && roles.contains(LandRowModel::TextRole)) {
+              // A line edit changes no family membership, audio, or waveform.
+              const auto row = rows_.itemCopy(first.row());
+              for (auto* model : {&display_rows_, &three_column_slots_})
+                model->patchText(row.item_id, row.text, row.status, row.ready, row.text_revision);
+              return;
+            }
             const bool status_only = roles.contains(LandRowModel::AudioStatusRole);
             if (category_ == QLatin1String("air") || !status_only) rebuildDisplayRows();
             if (category_ != QLatin1String("land")) return;
@@ -400,13 +417,20 @@ LandController::LandController(ServiceClient* client, I18nCatalog* i18n, QObject
                   || !event_op.startsWith(category_ + QLatin1Char('.'))) return;
               QString op = event_op;
               if (category_ == QLatin1String("air")) op.replace(0, 4, QStringLiteral("land."));
-              const QString event_language = payload.value(QStringLiteral("language")).toString();
-              if (category_ == QLatin1String("air") && !event_language.isEmpty()
-                  && event_language != language_) return;
+              // Land inference may speak a different language than the project lyrics.
+              const QString event_language = text_of(payload, category_ == QLatin1String("air")
+                  || payload.contains("material_id") ? "language" : "lyrics_language");
+              if (!event_language.isEmpty() && event_language != language_) return;
               const QString project = payload.value(QStringLiteral("project_path")).toString();
               const QString project_id = payload.value(QStringLiteral("project_id")).toString();
               if ((!project.isEmpty() && QDir::cleanPath(project) != QDir::cleanPath(client_->openedPath()))
                   || (!project_id.isEmpty() && project_id != client_->openedProjectId())) return;
+              if (op == QLatin1String("land.revision.changed")) {
+                // Air revisions are opaque hashes, not ordered counters.
+                if (category_ == QLatin1String("land") && rows_.rowForId(text_of(payload, "item_id")) >= 0)
+                  adoptRevision(payload.value("revision"));
+                return;
+              }
               if (op == QLatin1String("land.batch.changed")) {
                 acceptBatchState(payload);
                 return;
@@ -441,16 +465,13 @@ LandController::LandController(ServiceClient* client, I18nCatalog* i18n, QObject
                     && !text_of(payload, "material_id").isEmpty()
                     && text_of(payload, "state") == QLatin1String("ready") && payload.value("has_track").toBool()) {
                   const auto id = text_of(payload, "item_id");
-                  rows_.patchAudioId(id, text_of(payload, "audio_id"));
+                  if (category_ != QLatin1String("air")) rows_.patchAudioId(id, text_of(payload, "audio_id"));
                   setAirRowWave(id, {});
                   if (active_ && id == selected_id_) loadAudio();
                   return;
                 }
                 if (category_ == QLatin1String("air") && payload.value("target_changed").toBool())
                   generation_reconfirm_.insert(text_of(payload, "item_id"));
-                if (category_ == QLatin1String("air") && text_of(payload, "state") == QLatin1String("ready")
-                    && payload.value("has_track").toBool())
-                  rows_.patchAudioId(text_of(payload, "item_id"), text_of(payload, "audio_id"));
                 const bool air_production = category_ == QLatin1String("air") && !toolsWorkflow();
                 if (air_production && payload.contains(QStringLiteral("manual_recovery"))) {
                   const QString item = text_of(payload, "item_id");
@@ -465,8 +486,7 @@ LandController::LandController(ServiceClient* client, I18nCatalog* i18n, QObject
                 }
                 if (category_ == QLatin1String("land") && payload.value("targeted_land_update").toBool()) {
                   const auto state = text_of(payload, "state");
-                  if (payload.contains("revision") && payload.value("revision").toLongLong() >= revision_.toLongLong())
-                    revision_ = payload.value("revision");
+                  adoptRevision(payload.value("revision"));
                   if (generation_running_ && text_of(payload, "item_id") == generation_item_
                       && text_of(payload, "task_id") == generation_task_
                       && (state == QLatin1String("ready") || state == QLatin1String("error")
@@ -733,7 +753,7 @@ bool LandController::canSaveText() const {
 
 bool LandController::textDirty() const {
   // 草稿袋里还有别的槽位的未保存编辑也算脏（关窗/切项目门用）。
-  if (!draft_stash_.isEmpty()) return true;
+  if (text_writing_ || !draft_stash_.isEmpty()) return true;
   return selected_row_ >= 0 && draft_ != draft_base_;
 }
 
@@ -759,6 +779,12 @@ void LandController::setSessionForTest(bool has_session, const QString& path) {
   has_session_ = has_session;
   session_path_ = path;
   emit stateChanged();
+}
+
+void LandController::adoptRevision(const QVariant& revision) {
+  // A desk publication or rollback may reach us ahead of an older text reply.
+  if (revision.isValid() && (category_ != QLatin1String("land") || revision.toLongLong() >= revision_.toLongLong()))
+    revision_ = revision;
 }
 
 void LandController::request(const QString& op, const QVariantMap& payload, Reply cb) {
@@ -791,6 +817,8 @@ void LandController::request(const QString& op, const QVariantMap& payload, Repl
       [guard, generation, cb = std::move(cb)](bool ok, const QVariantMap& result,
                                              const QString& code, const QVariantMap& params) {
         if (!guard || guard->project_generation_ != generation) return;
+        if (!ok && code == QLatin1String("land_revision_stale"))
+          guard->adoptRevision(params.value("current"));
         if (cb) cb(ok, result, code, params);
       });
 }
@@ -1170,10 +1198,17 @@ void LandController::setAudioSelection(bool selected) {
   emit selectionChanged();
 }
 
+QString LandController::airGenerationRestriction() const {
+  if (category_ != QLatin1String("air") || language_ != QLatin1String("ru")
+      || toolsWorkflow()) return {};
+  const QString code = QStringLiteral("air_russian_gsv_unsupported");
+  return i18n_ ? i18n_->message(code) : code;
+}
+
 void LandController::setLanguage(const QString& language) {
   if (category_ != QLatin1String("air") || language == language_) return;
   if (language != QLatin1String("zh") && language != QLatin1String("jp")
-      && language != QLatin1String("en")) return;
+      && language != QLatin1String("en") && language != QLatin1String("ru")) return;
   if (generating_) { setError(QStringLiteral("service_busy"), QString()); return; }
   if (selectionLocked()) { setError(QStringLiteral("land_selection_pending"), QString()); return; }
   resetForProject();
@@ -1273,6 +1308,7 @@ void LandController::resetForProject() {
   draft_.clear();
   draft_base_.clear();
   text_writing_ = false;
+  save_requested_again_ = false;
   draft_stash_.clear();
   text_status_.clear();
   lyrics_path_.clear();
@@ -1464,7 +1500,8 @@ void LandController::loadPage(bool ensure) {
               setError(code, text_of(params, "detail"));
               return;
             }
-            clearError();
+            // A passive completion refresh acknowledges the store, not a rejected overwrite.
+            if (!air_target_error(category_, error_code_)) clearError();
             applyStore(payload);
             if (lyrics_selection_refresh_ && loaded_ && !busy_) {
               lyrics_selection_refresh_ = false;
@@ -1482,7 +1519,7 @@ void LandController::applyStore(const QVariantMap& payload) {
   const QVariantMap previous_allocation_family = allocationFamily(alloc_family_id_);
   const bool externalOnly = external_store_refresh_;
   external_store_refresh_ = false;
-  revision_ = payload.value(QStringLiteral("revision"));
+  adoptRevision(payload.value(QStringLiteral("revision")));
   initialized_ = payload.value(QStringLiteral("initialized")).toBool();
   const bool scopedLand = category_ == QLatin1String("land");
   if (scopedLand && payload.contains(QStringLiteral("land_production_groups"))) {
@@ -2068,6 +2105,7 @@ QVariantMap LandController::overviewAudioCounts() const {
 void LandController::acceptAudioStates(const QVariantMap& states) {
   if (states.isEmpty()) return;
   QVariantMap changed;
+  bool copy_sources_changed = false;
   QVector<QPair<QString, QString>> transitions;
   const LandRowModel& visible = category_ == QLatin1String("air") ? display_rows_ : three_column_slots_;
   for (auto it = states.cbegin(); it != states.cend(); ++it) {
@@ -2080,9 +2118,13 @@ void LandController::acceptAudioStates(const QVariantMap& states) {
         {QStringLiteral("has_previous_formal"), fields.value(QStringLiteral("has_previous_formal")).toBool()}};
     if (fields.contains("wave_source")) {
       row_state.insert("bound_track", fields.value("bound_track"));
+      if (category_ == QLatin1String("air")) row_state.insert("gain_db", fields.value("gain_db"));
       row_state.insert("audio_id", fields.value("audio_id"));
       const auto source = fields.value("wave_source");
       const auto old = audio_states_.value(it.key()).toMap();
+      if (!copy_sources_changed && category_ == QLatin1String("land") && it.key() != selected_id_
+          && has_copy_track(old) != has_copy_track(row_state) && rows_.rowForId(it.key()) >= 0)
+        copy_sources_changed = true;
       row_state.insert("wave_source", source);
       row_state.insert("audio_id", fields.value("audio_id"));
       const auto cached = air_waves_.value(it.key());
@@ -2100,7 +2142,10 @@ void LandController::acceptAudioStates(const QVariantMap& states) {
       if (row >= 0) transitions.push_back({visible.itemCopy(row).filename, state});
     }
     audio_states_.insert(it.key(), row_state);
-    if (category_ == QLatin1String("land")) changed.insert(it.key(), row_state);
+    // A targeted status projection reads the registered track. A delayed
+    // preparation/desk notification alone cannot establish the current ID.
+    if (category_ == QLatin1String("land") || !row_state.value("bound_track").toList().value(0).toString().isEmpty())
+      changed.insert(it.key(), row_state);
     else {
       auto updated = row_state;
       updated.remove(QStringLiteral("audio_id"));
@@ -2110,6 +2155,7 @@ void LandController::acceptAudioStates(const QVariantMap& states) {
   if (changed.isEmpty()) return;
   rebuildAudioMenuStates();
   rows_.patchAudioStates(changed);
+  if (copy_sources_changed) rebuildCopySources();
   rebuildAudioStateCounts();
   for (const auto& transition : transitions)
     emit audioFilterTransition(transition.first, transition.second);
@@ -2270,7 +2316,7 @@ void LandController::selectRow(int row) {
     rebuildDisplayRows();
   }
   if (selected_row_ == row) return;
-  if (error_code_ == QLatin1String("land_selection_pending")) clearError();
+  if (error_code_ == QLatin1String("land_selection_pending") || air_target_error(category_, error_code_)) clearError();
   // P1.2：换槽不丢编辑——脏草稿按 item_id 收袋，回切恢复（同标注页语义）。
   if (!selected_id_.isEmpty() && draft_ != draft_base_)
     draft_stash_.insert(selected_id_, draft_);
@@ -2316,7 +2362,7 @@ void LandController::setTextDraft(const QString& text) {
   if (!selectionLocked() && error_code_ == QLatin1String("land_selection_pending")) clearError();
   text_status_.clear();
   emit textChanged();
-  emit selectionChanged();
+  if (category_ == QLatin1String("air")) emit selectionChanged();
 }
 
 void LandController::saveText() { saveTextInternal(false); }
@@ -2347,6 +2393,12 @@ void LandController::finishTextNavigation() {
 
 void LandController::retryTextSave() {
   if (text_save_error_.isEmpty() || text_writing_ || busy_) return;
+  if (category_ == QLatin1String("land")) {
+    // Only an explicit retry adopts the authority returned with a conflict.
+    const auto row = rows_.itemCopy(selected_row_);
+    draft_base_ = row.text;
+    draft_text_revision_ = row.text_revision;
+  }
   text_save_error_.clear();
   emit textChanged();
   saveTextInternal(false);
@@ -2355,6 +2407,7 @@ void LandController::retryTextSave() {
 void LandController::saveTextInternal(bool then_generate) {
   if (selected_id_.isEmpty() || !text_save_error_.isEmpty()) return;
   if (text_writing_) {
+    save_requested_again_ = true;
     pending_generate_ = pending_generate_ || then_generate;
     return;
   }
@@ -2370,58 +2423,74 @@ void LandController::saveTextInternal(bool then_generate) {
   emit stateChanged();
   const QString item_id = selected_id_;
   const QString text = draft_;
-  QVariantMap change{{"item_id", item_id}, {"text", text}};
-  if (category_ == QLatin1String("air")) change.insert("expected_text_revision", draft_text_revision_);
-  else change.insert("expected_revision", revision_);
+  const auto speaker = note_speaker_id_;
+  const auto source = rows_.itemCopy(selected_row_).source_speaker_id;
+  QVariantMap change{{"item_id", item_id}, {"text", text}, {"expected_text_revision", draft_text_revision_}};
+  if (category_ == QLatin1String("land")) {
+    change.insert("expected_revision", revision_);
+    change.insert("expected_text", draft_base_);
+    change.insert("expected_source_speaker_id", source);
+    if (!speaker.isEmpty()) change.insert("speaker_id", speaker);
+    if (!language_.isEmpty()) change.insert("language", language_);
+  }
   request(QStringLiteral("land.text.set"), change,
-          [this, item_id, text](bool ok, const QVariantMap& payload, const QString& code,
-                                const QVariantMap& params) {
+          [this, item_id, text, speaker, source](bool ok, const QVariantMap& payload, const QString& code,
+                                                const QVariantMap& params) {
             text_writing_ = false;
             busy_ = false;
-            if (!ok) {
+            const bool again = save_requested_again_;
+            save_requested_again_ = false;
+            const bool same = item_id == selected_id_ && speaker == note_speaker_id_
+                && source == rows_.itemCopy(selected_row_).source_speaker_id;
+            if (!ok || !same) {
               after_text_saved_ = {};
               pending_generate_ = false;
               queued_lyrics_ = false;
               queued_lyrics_request_.clear();
               emit lyricsChanged();
-              if (code == QLatin1String("land_revision_stale") || code == QLatin1String("air_revision_stale")
+              if (!same || code == QLatin1String("land_revision_stale") || code == QLatin1String("air_revision_stale")
                   || code == QLatin1String("air_slot_changed")) {
-                // The user's draft is retained. Only an explicit retry may use
-                // the newly reported revision after a conflicting edit.
-                if (code == QLatin1String("air_slot_changed"))
-                  draft_text_revision_ = params.value("item").toMap().value("text_revision").toInt();
-                else revision_ = params.value(QStringLiteral("current"));
+                const auto current = params.value("item").toMap();
+                if (same && code == QLatin1String("air_slot_changed"))
+                  draft_text_revision_ = current.value("text_revision").toInt();
+                else if (same && code == QLatin1String("air_revision_stale"))
+                  adoptRevision(params.value("current"));
+                else if (same && text_of(current, "item_id") == item_id
+                         && text_of(current, "source_speaker_id") == source) {
+                  const auto row = rows_.itemCopy(selected_row_);
+                  rows_.patchText(item_id, text_of(current, "text"), row.status,
+                                  row.ready, current.value("text_revision").toInt());
+                }
                 text_save_error_ = i18n_ ? i18n_->text(QStringLiteral("workbench.text.conflict")) : code;
-                emit textChanged();
-                emit stateChanged();
-                emit textWriteFinished(false);
-                return;
+              } else {
+                text_save_error_ = i18n_ ? i18n_->message(code, params) : code;
               }
-              text_save_error_ = i18n_ ? i18n_->message(code, params) : code;
               emit textChanged();
               emit stateChanged();
               emit textWriteFinished(false);
               return;
             }
             clearError();
-            revision_ = payload.value(QStringLiteral("revision"));
+            adoptRevision(payload.value(QStringLiteral("revision")));
             const QVariantMap item = payload.value(QStringLiteral("item")).toMap();
-            const QString status = text_of(item, "status");
-            const bool ready = item.value(QStringLiteral("ready")).toBool();
-            const int savedRevision = item.value("text_revision").toInt();
-            rows_.patchText(item_id, text, status, ready, savedRevision);
+            const auto row = rows_.itemCopy(selected_row_);
+            draft_text_revision_ = item.value("text_revision").toInt();
+            draft_base_ = text;
+            rows_.patchText(item_id, text, item.value("status", row.status).toString(),
+                            item.value("ready", row.ready).toBool(), draft_text_revision_);
             if (draft_stash_.value(item_id) == text) draft_stash_.remove(item_id);
-            if (item_id == selected_id_) {
-              draft_text_revision_ = savedRevision;
-              draft_base_ = text;
-              text_status_ = i18n_ ? i18n_->text(QStringLiteral("land.text.saved")) : QString();
-            }
+            text_status_ = !hasUnsavedText() && i18n_ ? i18n_->text(QStringLiteral("land.text.saved")) : QString();
             emit textChanged();
             emit stateChanged();
-            emit selectionChanged();
+            if (category_ == QLatin1String("air")) emit selectionChanged();
+            // An additional save/blur can arrive while the first write is in flight.
+            // Never save on each keystroke or continue a failed write.
+            if (hasUnsavedText() && (again || pending_generate_ || queued_lyrics_ || after_text_saved_)) {
+              saveTextInternal(pending_generate_);
+              return;
+            }
             emit textWriteFinished(true);
             if (queued_lyrics_) {
-              if (draft_ != draft_base_) { saveTextInternal(false); return; }
               const auto options = queued_lyrics_request_;
               queued_lyrics_ = false;
               queued_lyrics_request_.clear();
@@ -2430,10 +2499,7 @@ void LandController::saveTextInternal(bool then_generate) {
             if (pending_generate_) {
               pending_generate_ = false;
               if (!generationContextCurrent() || selected_id_ != item_id) return;
-              // EditingFinished and the row action can belong to the same
-              // click. Use the latest committed text, never the stale snapshot.
-              if (draft_ != draft_base_) saveTextInternal(true);
-              else generateAudio();
+              generateAudio();
             }
           });
 }
@@ -2701,7 +2767,7 @@ void LandController::submitLyricsExport(QVariantMap options) {
               return;
             }
             if (!preset) lyrics_path_ = target;
-            revision_ = payload.value(QStringLiteral("revision"));
+            adoptRevision(payload.value(QStringLiteral("revision")));
             const bool registered = payload.value(QStringLiteral("registered")).toBool();
             const auto statusKey = registered ? QStringLiteral("land.lyrics.saved")
                                               : QStringLiteral("land.lyrics.saved_unregistered");
@@ -2919,7 +2985,7 @@ void LandController::loadAudio() {
   }
   const int seq = ++audio_seq_;
   request(QStringLiteral("land.audio.get"), {{QStringLiteral("item_id"), selected_id_}},
-          [this, seq](bool ok, const QVariantMap& payload, const QString& code,
+          [this, seq, prior = revision_](bool ok, const QVariantMap& payload, const QString& code,
                       const QVariantMap& params) {
             if (seq != audio_seq_) return;
             if (!ok) {
@@ -2948,6 +3014,12 @@ void LandController::loadAudio() {
             }
             audio_error_code_.clear();
             audio_error_detail_.clear();
+            if (category_ == QLatin1String("air") && revision_ == prior
+                && text_of(payload, "item_id") == selected_id_ && !text_of(payload, "revision").isEmpty()) {
+              adoptRevision(payload.value("revision"));
+              if (payload.value("has_audio").toBool() && !text_of(payload, "audio_id").isEmpty())
+                rows_.patchAudioId(selected_id_, text_of(payload, "audio_id"));
+            }
             wave_key_ = text_of(payload, "wave_key");
             if (waitingForSamePlayback(payload)) return;
             applyAudio(payload);
@@ -3127,10 +3199,15 @@ void LandController::adoptManualReady(const QVariantMap& identity) {
 
 void LandController::retryAudio() {
   if (!canRetryAudio()) return;
+  QVariantMap target;
+  if (category_ == QLatin1String("air")) {
+    if (!takeAirTarget(selected_id_, target)) return;
+  } else {
+    target = {{"item_id", selected_id_}, {"expected_revision", revision_}};
+  }
   audio_busy_ = true;
   emit audioChanged();
-  request(QStringLiteral("land.audio.retry"),
-      {{QStringLiteral("item_id"), selected_id_}, {QStringLiteral("expected_revision"), revision_}},
+  request(QStringLiteral("land.audio.retry"), target,
       [this](bool ok, const QVariantMap&, const QString& code, const QVariantMap& params) {
         audio_busy_ = false;
         if (!ok) { setError(code, text_of(params, "detail")); emit audioChanged(); return; }
@@ -3290,20 +3367,68 @@ bool LandController::acceptsAirDrop(const QUrl& url) const {
   return is_importable_audio_url(url);
 }
 
-bool LandController::dropAirRow(const QString& id, const QUrl& url) {
+QVariantMap LandController::airManualTarget(const QString& id) {
+  if (category_ != QLatin1String("air") || !has_session_) return {};
+  if (air_target_error(category_, error_code_)) clearError();
+  const int index = rows_.rowForId(id);
+  if (index < 0 || pending_gain_.contains(id) || (selected_id_ == id && !trackGainSettled())) {
+    setError(QStringLiteral("air_slot_changed"), {});
+    return {};
+  }
+  const auto row = rows_.itemCopy(index);
+  // Missing bindings explicitly require no published base, never a wildcard.
+  QVariantList binding{QStringLiteral(""), 0};
+  double gain = 0;
+  if (!row.audio_id.isEmpty()) {
+    // A drop on an unselected row precedes its async audio.get reply.
+    const auto state = audio_states_.value(id).toMap();
+    if (selected_id_ == id && text_of(audio_identity_, "audio_id") == row.audio_id
+        && !audioBaseId().isEmpty()) {
+      binding = {audioBaseId(), playback_track_.value("edit_revision")};
+      gain = saved_gain_db_;
+    } else if (const auto bound = state.value("bound_track").toList();
+               text_of(state, "audio_id") == row.audio_id && bound.size() == 2) {
+      binding = bound;
+      gain = state.value("gain_db").toDouble();
+    }
+  }
+  // Keep this exact identity across file pickers and overwrite confirmation.
+  // Only the service can compare it with the track under the write lock.
+  auto target = row.generationGuard();
+  target.insert("expected_track", binding);
+  target.insert("expected_gain_db", gain);
+  target.insert("expected_revision", revision_);
+  target.insert("session", QString::number(project_generation_));
+  return target;
+}
+
+bool LandController::takeAirTarget(const QString& id, QVariantMap& target) {
+  if (target.isEmpty()) target = airManualTarget(id);
+  if (target.isEmpty()) return false;
+  if (target.take("session").toString() != QString::number(project_generation_)
+      || text_of(target, "item_id") != id) {
+    setError(QStringLiteral("air_project_stale"), {});
+    return false;
+  }
+  return true;
+}
+
+bool LandController::dropAirRow(const QString& id, const QUrl& url, QVariantMap target) {
   if (!acceptsAirDrop(url)) return false;
   const int row = rows_.rowForId(id);
   if (row < 0) return false;
+  if (target.isEmpty()) target = airManualTarget(id);
+  if (target.isEmpty()) return false;
   selectRow(row);
   if (selected_id_ != id) return false;
   if (rows_.itemCopy(row).has_audio || has_audio_
       || completion_payload_.value(QStringLiteral("completed_ids")).toList().contains(id)) {
     air_drop_id_ = id;
     air_drop_path_ = url.toLocalFile();
-    air_drop_revision_ = revision_;
+    air_drop_target_ = target;
     emit selectionGuardChanged();
   } else {
-    importAudio(url.toLocalFile());
+    importAudio(url.toLocalFile(), false, target);
   }
   return true;
 }
@@ -3325,7 +3450,7 @@ bool LandController::dropLandRow(const QString& item_id, const QUrl& url) {
       || completion_payload_.value(QStringLiteral("completed_ids")).toList().contains(item_id)) {
     air_drop_id_ = item_id;
     air_drop_path_ = url.toLocalFile();
-    air_drop_revision_ = revision_;
+    air_drop_target_ = {{"expected_revision", revision_}};
     emit selectionGuardChanged();
   } else {
     importAudio(url.toLocalFile());
@@ -3337,12 +3462,12 @@ void LandController::finishAirDrop(bool accept) {
   if (!airDropConfirmVisible()) return;
   const QString id = air_drop_id_;
   const QString path = air_drop_path_;
-  const bool same_revision = air_drop_revision_ == revision_;
+  const auto target = std::move(air_drop_target_);
+  const bool same_revision = category_ == QLatin1String("air") || target.value("expected_revision") == revision_;
   air_drop_id_.clear();
   air_drop_path_.clear();
-  air_drop_revision_.clear();
   if (accept && active_ && !selectionLocked() && selected_id_ == id && same_revision)
-    importAudio(path);
+    importAudio(path, false, target);
   else if (accept)
     setError(category_ == QLatin1String("air") ? QStringLiteral("air_revision_stale")
                                              : QStringLiteral("land_revision_stale"), {});
@@ -3384,25 +3509,26 @@ void LandController::createKillEffect() {
       });
 }
 
-void LandController::removeKillEffect(const QString& id) {
+void LandController::removeKillEffect(const QString& id, QVariantMap target) {
   if (category_ != QLatin1String("air") || selectionLocked() || id.isEmpty()) return;
   const int index = rows_.rowForId(id);
   if (index < 0 || rows_.itemCopy(index).group_id != QLatin1String("air_kill_effects")) return;
+  if (!takeAirTarget(id, target)) return;
   audio_busy_ = true;
   emit audioChanged();
-  request(QStringLiteral("air.kill.remove"), {{"item_id", id}, {"expected_revision", revision_}},
+  request(QStringLiteral("air.kill.remove"), target,
       [this, id](bool ok, const QVariantMap& payload, const QString& code, const QVariantMap& params) {
         audio_busy_ = false;
         emit audioChanged();
         if (!ok) { setError(code, text_of(params, "detail")); return; }
-        revision_ = payload.value(QStringLiteral("revision"));
+        adoptRevision(payload.value(QStringLiteral("revision")));
         setAirRowWave(id, {});
         loadPage(false);
         refreshCompletionContext();
       });
 }
 
-void LandController::importAudio(const QString& path, bool addKillEffect) {
+void LandController::importAudio(const QString& path, bool addKillEffect, QVariantMap target) {
   if (!has_session_ || audio_busy_ || (addKillEffect
       ? category_ != QLatin1String("air") || selectionLocked() || kill_effect_count_ >= 10
       : selected_id_.isEmpty())) return;
@@ -3411,13 +3537,17 @@ void LandController::importAudio(const QString& path, bool addKillEffect) {
     setError(QStringLiteral("bad_params"), QStringLiteral("path"));
     return;
   }
+  const QString item_id = selected_id_;
+  if (category_ == QLatin1String("air") && !addKillEffect) {
+    if (!takeAirTarget(item_id, target)) return;
+  } else {
+    target = {{"item_id", item_id}, {"expected_revision", revision_}};
+  }
+  target.insert("add_kill_effect", addKillEffect);
+  target.insert("path", local);
   audio_busy_ = true;
   emit audioChanged();
-  const QString item_id = selected_id_;
-  request(QStringLiteral("land.audio.import"),
-          {{QStringLiteral("add_kill_effect"), addKillEffect}, {QStringLiteral("item_id"), item_id},
-           {QStringLiteral("path"), local},
-           {QStringLiteral("expected_revision"), revision_}},
+  request(QStringLiteral("land.audio.import"), target,
           [this, addKillEffect, item_id](bool ok, const QVariantMap& payload, const QString& code,
                  const QVariantMap& params) {
             audio_busy_ = false;
@@ -3427,7 +3557,7 @@ void LandController::importAudio(const QString& path, bool addKillEffect) {
               return;
             }
             clearError();
-            revision_ = payload.value(QStringLiteral("revision"));
+            adoptRevision(payload.value(QStringLiteral("revision")));
             if (payload.value("staged_import").toBool()) {
               emit audioChanged();
               emit stateChanged();
@@ -3516,7 +3646,7 @@ void LandController::insertSilence() {
               return;
             }
             clearError();
-            revision_ = payload.value(QStringLiteral("revision"));
+            adoptRevision(payload.value(QStringLiteral("revision")));
             undo_available_ = true;
             const QVariantMap item = payload.value(QStringLiteral("item")).toMap();
             emit audioChanged();
@@ -3542,7 +3672,7 @@ void LandController::undoAudio() {
               return;
             }
             clearError();
-            revision_ = payload.value(QStringLiteral("revision"));
+            adoptRevision(payload.value(QStringLiteral("revision")));
             emit audioChanged();
             if (payload.value("committed").toBool()) {
               undo_available_ = payload.value("undo_available").toBool();
@@ -3562,12 +3692,19 @@ void LandController::rebuildCopySources() {
   QVariantList sources;
   for (int row = 0; row < rows_.count(); ++row) {
     const LandRowModel::Item item = rows_.itemCopy(row);
-    if (!item.ready || item.item_id == selected_id_) continue;
+    if (item.item_id == selected_id_) continue;
+    if (category_ == QLatin1String("land")) {
+      // "ready" is the lyric projection. A copy needs a confirmed local clip,
+      // independent of its line text, speaker, and any directory-only preview.
+      const auto state = audio_states_.value(item.item_id).toMap();
+      if (!has_copy_track(state) || text_of(state, "audio_id") != item.audio_id) continue;
+    } else if (!item.ready) continue;
     QVariantMap entry;
     entry.insert(QStringLiteral("item_id"), item.item_id);
     entry.insert(QStringLiteral("filename"), item.filename);
     sources.push_back(entry);
   }
+  if (sources == copy_sources_) return;
   copy_sources_ = std::move(sources);
   emit copySourcesChanged();
 }
@@ -3590,7 +3727,7 @@ void LandController::copyAudio(const QString& source_item_id) {
               return;
             }
             clearError();
-            revision_ = payload.value(QStringLiteral("revision"));
+            adoptRevision(payload.value(QStringLiteral("revision")));
             undo_available_ = true;
             emit audioChanged();
             emit stateChanged();
@@ -3613,6 +3750,12 @@ void LandController::editAudio(const QString& operation, qreal start_ratio,
                       {QStringLiteral("expected_audio_id"), text_of(audio_identity_, "audio_id")},
                       {QStringLiteral("base_id"), audioBaseId()},
                       {QStringLiteral("edit_revision"), playback_track_.value(QStringLiteral("edit_revision"))}};
+  if (category_ == QLatin1String("air")) {
+    payload.insert("expected_text_revision", rows_.itemCopy(selected_row_).text_revision);
+    // The clip operation is submitted only after any preceding gain write settles.
+    const auto gain = queued_gain_.value(item_id, pending_gain_.value(item_id));
+    payload.insert("expected_gain_db", gain.value("gain_db", saved_gain_db_));
+  }
   if (operation == QLatin1String("keep") || operation == QLatin1String("remove")) {
     if (!(start_ratio >= 0.0 && end_ratio > start_ratio && end_ratio <= 1.0)) return;
     payload.insert(QStringLiteral("selection"),
@@ -3930,7 +4073,7 @@ void LandController::applyAllocation(bool confirm_overwrite, const QString& conf
               return;
             }
             clearError();
-            revision_ = payload.value(QStringLiteral("revision"));
+            adoptRevision(payload.value(QStringLiteral("revision")));
             undo_available_ = true;
             if (alloc_mode_ == QLatin1String("fill")) {
               closeAllocation();
@@ -4004,7 +4147,7 @@ void LandController::syncTrackAudio(const QString& operation, const QString& lab
       track_sync_status_ = detail.isEmpty() ? i18n_->message(code, params) : detail;
     } else {
       clearError();
-      revision_ = payload.value(QStringLiteral("revision"));
+      adoptRevision(payload.value(QStringLiteral("revision")));
       const auto count = payload.value(QStringLiteral("applied")).toList().size();
       if (count > 0) undo_available_ = true;
       track_sync_status_ = count > 0
@@ -4238,7 +4381,7 @@ void LandController::withGenerationReference(const QString& item_id, std::functi
 }
 
 void LandController::generateSelectedAudio() {
-  if (draft_ != draft_base_) {
+  if (text_writing_ || draft_ != draft_base_) {
     saveTextInternal(true);  // 生成必须对着已提交的台词：先存再提交
     return;
   }

@@ -193,7 +193,7 @@ class AirOps:
         return {"project_id": context.project_id, "language": context.language, "revision": revision,
                 "language_revision": revision, "initialized": status["state"] == "ready",
                 "initialization_state": status["state"], "workflow": context.workflow,
-                "speaker_id": context.speaker_id, "text_lang": air.GSV_TARGET_LANGUAGES[context.language],
+                "speaker_id": context.speaker_id, "text_lang": air.audio_target_language(context.language),
                 "lyrics_path": lyrics_path, "counts": counts, "groups": [], "families": [],
                 "offset": offset, "returned": len(window), "matched": len(order), "kill_effect_count": len(effects),
                 "truncated": offset + len(window) < len(order),
@@ -220,7 +220,7 @@ class AirOps:
         return self._snapshot(context, store, status, payload)
 
     @contextmanager
-    def _write(self, context, payload, *, slot=None, check_audio=False):
+    def _write(self, context, payload, *, slot=None, check_audio=False, allocate_kill=False):
         # Older clients and table-wide operations still carry the full-table CAS.
         by_slot = slot is not None and (
             "expected_text_revision" in payload or "expected_audio_id" in payload)
@@ -233,7 +233,10 @@ class AirOps:
         try:
             with project_write_scope(context.project), air._lock(project_record(context.project, air.STORE_NAME)):
                 self._assert_active(context)
-                store, _ = self._load(context, initialized=True)
+                # A new kill sound reserves an empty key. No existing row is
+                # replaced; registration checks the vacancy again after copying.
+                selected = () if allocate_kill else (slot,) if by_slot and check_audio else None
+                store, _, revisions = self._read_snapshot(context, initialized=True, audio_slots=selected)
                 if by_slot:
                     row = store["languages"][context.language]["items"].get(slot)
                     if row is None:
@@ -242,8 +245,8 @@ class AirOps:
                     if (row.get("text_revision") != expected
                             or check_audio and current_audio != payload["expected_audio_id"]):
                         raise ProjectOpsError("air_slot_changed", {"item": _projection(slot, row)})
-                else:
-                    current = self._revision(store, context)
+                elif not allocate_kill:
+                    current = self._revision(store, context, revisions)
                     if current != expected:
                         raise ProjectOpsError("air_revision_stale", {"current": current})
                 yield store
@@ -439,27 +442,39 @@ class AirOps:
 
     def create_kill_effect(self, payload):
         context = self._context(payload)
-        with self._write(context, payload) as store:
+        with self._write(context, payload, allocate_kill=True) as store:
             partition = store["languages"][context.language]
             key = next((candidate for candidate in air.KILL_EFFECT_IDS if candidate not in partition["items"]), None)
             if key is None:
                 raise ProjectOpsError("land_audio_import_failed", {"detail": "最多可添加 10 条击杀音效"})
             partition["items"][key] = air.new_kill_effect(key, context.language)
-            # The create receipt must include the new slot even when it is after the 65 voice rows.
-            snapshot = self._snapshot(context, store, air.air_language_status(store, context.language),
-                                      {"limit": AIR_ROW_MAX})
-            air.save_air_store(context.project, store)
+            air.save_air_store(context.project, store, language=context.language, slot_ids=(key,))
+            # Include the new slot after the 65 voice rows and the committed revision.
+            store, status = self._load(context, initialized=True)
+            snapshot = self._snapshot(context, store, status, {"limit": AIR_ROW_MAX})
         return dict(snapshot, created_item_id=key)
 
     def remove_kill_effect(self, payload):
         context = self._context(payload)
         key = payload.get("item_id")
-        with self._write(context, payload) as store:
+        if key not in air.KILL_EFFECT_IDS:
+            raise ProjectOpsError("air_item_unknown", {"item_id": key})
+        with self._write(context, payload, slot=key, check_audio=True) as store:
             partition = store["languages"][context.language]
             if key not in air.kill_effect_ids(partition):
                 raise ProjectOpsError("air_item_unknown", {"item_id": key})
+            row = partition["items"][key]
+            if row.get("pending_generated_audio"):
+                raise ProjectOpsError("air_slot_changed", {"item": _projection(key, row)})
+            if "expected_track" in payload:
+                from voicepack_backend.audio_tracks import get_locked_track_record
+                item = air.air_audio_item(row)
+                track = (get_locked_track_record(context.project, item) or {}) if item else {}
+                if (payload["expected_track"] != [track.get("base_id", ""), track.get("edit_revision", 0)]
+                        or payload.get("expected_gain_db") != track.get("gain_db", 0)):
+                    raise ProjectOpsError("air_slot_changed", {"item": _projection(key, row)})
             del partition["items"][key]
-            air.save_air_store(context.project, store)
+            air.save_air_store(context.project, store, language=context.language, slot_ids=(key,))
             return {"revision": self._revision(store, context)}
 
     def handle(self, operation, payload):

@@ -1286,7 +1286,7 @@ AIAtUjy6pHuCAoDD/A+J2BGj1hwQOAAAAABJRU5ErkJggg=="><span aria-hidden="true" class
 <aside><b>三条音频的小例子会缺很多项</b>陆战如弹出缺项选择，可用「静音补齐并构建」做试验，其余缺项会用短静音代替。选「留空并构建」也不要假定其余语音一定保留。只想听三句时可以取消，先听 WAV。正式使用前，建议补足所选范围再构建。</aside>
 <div class="result"><b>实测样例　/　三条声音为什么能对应六处</b><p>本例使用 FMOD Studio 2.02.22 和隔离工程的 Desktop 平台。三个 WAV 各对应 high、med 两个位置，共写入 6 处，另外 1,185 个目标选择短静音。构建成功并回存下列车组文件对。审计数的是制作槽位，构建数的是工程中的目标位置，换工程后数量可能不同。</p></div>
 <h3>打开的是哪个目录</h3>
-<p>默认从 <code>导出成品\Bank</code> 进入，陆战看 <code>land</code>，空战看对应的 <code>zh</code>、<code>jp</code> 或 <code>en</code>。再按本次时间和平台找到文件。每一组都要同时保留 <code>.bank</code> 和 <code>.assets.bank</code>。</p>
+<p>默认从 <code>导出成品\Bank</code> 进入，陆战看 <code>land</code>，空战看对应的 <code>zh</code>、<code>jp</code>、<code>en</code> 或 <code>ru</code>。再按本次时间和平台找到文件。每一组都要同时保留 <code>.bank</code> 和 <code>.assets.bank</code>。</p>
 <dl>
 <dt>车组练习</dt><dd><code>_crew_dialogs_ground_en_us.bank</code> 和 <code>_crew_dialogs_ground_en_us.assets.bank</code></dd>
 <dt>无线电</dt><dd>文件主名为 <code>_crew_dialogs_common_en</code>。只做车组时不会新建这组文件。</dd>
@@ -1307,7 +1307,7 @@ AIAtUjy6pHuCAoDD/A+J2BGj1hwQOAAAAABJRU5ErkJggg=="><span aria-hidden="true" class
 <div class="ready"><b>你需要准备什么</b>对应目标语种的 WAV。要构建时，另备包含空战事件的 FMOD 工程副本。空战先按提示语做成品，再把成品分给工程里的不同角色。</div>
 <ol>
 <li><strong>选语种和提示语</strong>从「工具调用 → 语音工作台」选「空战」，填项目名、保存位置和制作语种。选右侧条目，例如 <code>vws_ahead.wav</code>。VWS 指飞机上的语音提示。把前方提示录音导入当前音轨，展开波形试听。</li>
-<li><strong>导出当前语种的成品</strong>先导出一条，点「打开成品」，在 <code>导出成品\all</code> 核对文件名和声音。再完成其余必需条目。雷达告警（RWR）要按提示分别对应跟踪与发射等声音。击杀音效是可选项，留空也可以。</li>
+<li><strong>导出当前语种的成品</strong>先导出一条，点「打开成品」，核对文件名和声音。新项目初始语种的默认位置是 <code>导出成品\all</code>。切换其他语种后会分目录保存，例如中文项目的俄语成品放在 <code>导出成品\ru\all</code>。再完成其余必需条目。雷达告警（RWR）要按提示分别对应跟踪与发射等声音。击杀音效是可选项，留空也可以。</li>
 <li><strong>在构建页预览分配</strong>「产物审计」只检查文件。回工作台点「校对与打包」，在「构建 · bank」页核对工程、目标语种和成品位置。点「预览空战分配」。若不可点，先看「下一步」指出的缺项。</li>
 </ol>
 <div class="split">
@@ -1627,7 +1627,7 @@ GQAAAABJRU5ErkJggg=="><span aria-hidden="true" class="mark" style="left:56.55%;t
 <li><strong>在表内填台词，保留触发键</strong>用多说话人模板时，在「分类导航」从 B6 起每行填一个名字。在对应分类页 C 列填「用户台词」，D 列可填「注释」，E 列选说话人。保留原表头、工作表名和触发文件名。保存为 .xlsx。</li>
 <li><strong>建好后补导或重导</strong>在「项目概览 → 项目设置 → 台词表」中，多人时先核对「导入到说话人」所选的名字，再点「导入 .xlsx 台词表」。选填好的文件，确认导入结果。回音频制作，按触发条目核对正文、注释和归属。E 列指定的说话人用于提示归属，生成前仍要看当前选用的模型和参考音。</li>
 </ol>
-<aside><b>普通空战项目与复用台词</b>空战新建直接使用内置中、日、英台词。普通空陆项目要复用编辑过的内容，在「音频制作 → 台词表另存为…」填写「台词预设名称」并保存。再从「更多 → 打开保存台词」预览，确认后点「打开台词」。预设按类别保存到程序旁的 <code>user_data\lyrics_presets</code>。</aside>
+<aside><b>普通空战项目与复用台词</b>在「项目制作」新建空战项目，可选内置中文、日语、英语或俄语（Русский）台词。俄语提供 65 条可编辑台词，击杀音效另行添加。当前 GPT-SoVITS 不支持俄语合成，请用「导入音频」或拖入录音，仍可剪辑、导出和分配。语音工作台初始为空槽，可导入已有台词表。普通空陆项目要复用编辑过的内容，在「音频制作 → 台词表另存为…」填写「台词预设名称」并保存。再从「更多 → 打开保存台词」预览，确认后点「打开台词」。预设按类别保存到程序旁的 <code>user_data\lyrics_presets</code>。</aside>
 </section>
 <section id="voice">
 <div class="kicker"><a class="back" href="#top">回目录 ↑</a>05　需要合成语音时</div>

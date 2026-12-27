@@ -3,6 +3,7 @@ import re
 import stat
 from pathlib import Path, PureWindowsPath
 
+from voicepack_backend.project_paths import AIR_LANGUAGES
 from voicepack_service.project_ops import ProjectOpsError
 
 
@@ -50,7 +51,7 @@ class LyricsPresets:
         root = self._root()
         if category == "land" and not language:
             folder = root / "land"
-        elif category == "air" and language in ("zh", "jp", "en"):
+        elif category == "air" and language in AIR_LANGUAGES:
             folder = root / "air" / language
         else:
             raise ValueError("台词预设类别或语种无效。")

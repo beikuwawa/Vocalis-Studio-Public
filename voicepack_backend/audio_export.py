@@ -885,7 +885,7 @@ def _protect_reference_target(target, reference_paths):
                 pass
 
 
-def _check_current_source(project, item, source, expected_sha, publication_guard, *, _land_snapshot=None):
+def _check_current_source(project, item, source, expected_sha, publication_guard, *, _land_snapshot=None, _playback=False):
     if not source.is_file():
         if expected_sha != item.get("sha256"):
             raise ValueError("退休生成来源与冻结摘要不一致")
@@ -895,7 +895,7 @@ def _check_current_source(project, item, source, expected_sha, publication_guard
         raise ValueError("源音频已改变，过期任务未发布")
     if item.get("scope") == "land":
         from .land_voicepack import check_land_current_source
-        check_land_current_source(project, item, source, expected_sha, _snapshot=_land_snapshot)
+        check_land_current_source(project, item, source, expected_sha, _snapshot=_land_snapshot, _preview=_playback)
     elif item.get("trigger_id"):
         from . import audio_state
         from .air_voicepack import STORE_NAME, load_air_store
@@ -906,15 +906,18 @@ def _check_current_source(project, item, source, expected_sha, publication_guard
         row = store.get("languages", {}).get(language, {}).get("items", {}).get(item["trigger_id"], {})
         current = row.get("current_audio") or {}
         candidate = row.get("pending_generated_audio") or {}
-        if (item.get("replace_current_only") and candidate.get("audio_id") == item.get("audio_id")
+        if (not _playback and item.get("replace_current_only") and candidate.get("audio_id") == item.get("audio_id")
                 and candidate.get("replace_prior_audio_id", "") == current.get("audio_id", "")):
             current = candidate
         from .project_paths import read_project_descriptor, project_descriptor_path
         tool_external = (project_descriptor_path(project).is_file()
             and read_project_descriptor(project).get("workflow") == "tools"
             and current.get("source_kind") in ("external", "silence"))
-        text_revision = current.get("text_revision") if tool_external else row.get("text_revision")
+        # Playback authenticates the committed clip even when its line is now stale.
+        # Preparation and publishing still require the live text revision.
+        text_revision = current.get("text_revision") if tool_external or _playback else row.get("text_revision")
         if (current.get("audio_id") != item.get("audio_id") or current.get("sha256") != expected_sha or
+                (_playback and any(current.get(k) != item.get(k) for k in ("speaker_id", "task_id", "text"))) or
                 text_revision != item.get("text_revision")):
             if "replace_prior_track" in item and candidate.get("audio_id") == item.get("audio_id"):
                 raise GeneratedSlotChanged("生成期间台词或音轨已改变，请重新确认；已保留当前音轨。")

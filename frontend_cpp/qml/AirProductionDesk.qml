@@ -125,7 +125,7 @@ ColumnLayout {
                     }
                     Item { Layout.fillWidth: true }
                     AirProductionBatch { controller: desk.controller }
-                    BatchGenerationControls { controller: desk.controller }
+                    BatchGenerationControls { controller: desk.controller; enabled: !desk.controller.airGenerationRestriction }
                 }
                 FxTextField {
                     id: queryField

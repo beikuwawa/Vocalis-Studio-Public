@@ -220,11 +220,11 @@ class LyricsSelectionTests(unittest.TestCase):
                 self.assertEqual(record.read_bytes(), before)
                 self.assertFalse((self.settings / "app_settings.json").exists())
 
-    def test_air_three_language_restore_preserves_unselected_partitions(self):
-        ops, args, project = self.project("三语", "air", "zh")
-        for language in ("zh", "jp", "en"):
+    def test_air_four_language_restore_preserves_unselected_partitions(self):
+        ops, args, project = self.project("四语", "air", "zh")
+        for language in ("zh", "jp", "en", "ru"):
             ops.store_ensure({**args, "language": language})
-        for language in ("zh", "jp", "en"):
+        for language in ("zh", "jp", "en", "ru"):
             scope = {**args, "language": language}
             before = air_voicepack.load_air_store(project)
             self.edit(ops, scope, "Temporary change")
@@ -235,7 +235,7 @@ class LyricsSelectionTests(unittest.TestCase):
             self.assertEqual([(actual["items"][row["trigger_id"]]["filename"],
                                actual["items"][row["trigger_id"]]["text"]) for row in template["entries"]],
                              [(row["filename"], row["text"]) for row in template["entries"]])
-            for other in set(("zh", "jp", "en")) - {language}:
+            for other in set(("zh", "jp", "en", "ru")) - {language}:
                 self.assertEqual(after["languages"][other], before["languages"][other])
 
 

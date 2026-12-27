@@ -135,7 +135,7 @@ Item {
             return
         }
         request("index", {audioDir:source.text,fspro:engine.text,category:kind.currentIndex ? "land" : "air",
-            language:["zh","jp","en"][lang.currentIndex],speakers:roster.text.split(/[，,、]/),
+            language:lang.codes[lang.currentIndex],speakers:roster.text.split(/[，,、]/),
             groups:[["crew","radio"],["crew"],["radio"]][scope.currentIndex]})
     }
     function applyStep() {
@@ -319,7 +319,14 @@ Item {
                         ColumnLayout {
                             Layout.fillWidth: true
                             Title { text: qsTr("制作类型"); font.pixelSize: 14 }
-                            FxComboBox { id: kind; Layout.fillWidth: true; implicitWidth: 120; label: model[currentIndex]; model: ["空战","陆战"]; currentIndex: flow.category === "land" ? 1 : 0; onActivated: i=> currentIndex=i }
+                            FxComboBox {
+                                id: kind; Layout.fillWidth: true; implicitWidth: 120; label: model[currentIndex]
+                                model: ["空战","陆战"]; currentIndex: flow.category === "land" ? 1 : 0
+                                onActivated: i => {
+                                    if (i === 1 && lang.codes[lang.currentIndex] === "ru") lang.currentIndex = 0
+                                    currentIndex = i
+                                }
+                            }
                         }
                         ColumnLayout {
                             visible: !!kind.currentIndex
@@ -336,7 +343,16 @@ Item {
                         ColumnLayout {
                             Layout.fillWidth: true
                             Title { text: qsTr("制作语种"); font.pixelSize: 14 }
-                            FxComboBox { id: lang; Layout.fillWidth: true; implicitWidth: 112; label: model[currentIndex]; model: ["中文","日语","英语"]; currentIndex: ["zh","jp","en"].indexOf(flow.language); onActivated: i=>currentIndex=i }
+                            FxComboBox {
+                                id: lang
+                                Layout.fillWidth: true
+                                implicitWidth: currentIndex === 3 ? 164 : 112
+                                readonly property var codes: kind.currentIndex === 0 ? ["zh","jp","en","ru"] : ["zh","jp","en"]
+                                model: codes.map(code => I18n.text("air.language." + code))
+                                label: model[currentIndex] || ""
+                                currentIndex: codes.indexOf(flow.language)
+                                onActivated: i => currentIndex = i
+                            }
                         }
                         ColumnLayout {
                             Layout.fillWidth: true

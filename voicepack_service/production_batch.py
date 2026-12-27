@@ -288,7 +288,7 @@ class ProductionBatchOps(QObject):
 
 def _track_revision(project, item):
     track = (get_locked_track_record(project, item) or {}) if item else {}
-    return track.get("track_id", ""), track.get("edit_revision", 0)
+    return track.get("track_id", ""), track.get("edit_revision", 0), track.get("gain_db", 0)
 
 
 def _remove_paths(project, paths):

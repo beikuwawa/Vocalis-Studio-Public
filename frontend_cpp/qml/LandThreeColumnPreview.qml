@@ -492,7 +492,7 @@ Rectangle {
                                 placeholderText: I18n.text("land.text.empty")
                                 wrapMode: TextArea.WordWrap
                                 clip: true
-                                readOnly: !slot.selected || !view.controller.canFocusTextRow || view.controller.textWritePending
+                                readOnly: !slot.selected || !view.controller.canFocusTextRow
                                 property bool syncing: false
                                 function syncText() {
                                     if (text === slot.currentText) return
@@ -508,7 +508,8 @@ Rectangle {
                                 onTextChanged: if (!syncing && activeFocus && !readOnly) view.controller.setTextDraft(text)
                                 onActiveFocusChanged: {
                                     if (activeFocus) view.controller.selectThreeColumnSlot(slot.itemId)
-                                    else if (slot.selected && view.controller.canSaveText && !view.choosingLyrics
+                                    else if (slot.selected && (view.controller.canSaveText || view.controller.textWritePending)
+                                             && !view.choosingLyrics
                                              && !view.controller.lyricsPickerVisible && !view.controller.lyricsSwitchConfirmVisible)
                                         view.controller.saveText()
                                 }
@@ -651,6 +652,7 @@ Rectangle {
                                 dragSurface: miniTrack
                                 dragEnabled: !view.toolsMode || slot.hasAudio
                                 enabled: !view.controller.selectionLocked
+                                         || (!slot.selected && view.controller.textWritePending && view.controller.canFocusTextRow)
                                 controller: view.controller
                                 itemId: slot.itemId
                             }
@@ -687,7 +689,8 @@ Rectangle {
                                 width: parent.actionSize
                                 label: I18n.text(slot.audioStatus === "not_exported" && slot.hasPreviousFormal
                                     ? "production.audio_status.re_export" : "tools.clip.export_column")
-                                enabled: !view.controller.selectionLocked && !view.controller.exportBusy && !view.controller.exporting
+                                enabled: view.controller.canFocusTextRow && !view.controller.textSaveError
+                                         && !view.controller.exportBusy && !view.controller.exporting
                                          && slot.trackReady && !(slot.selected ? view.controller.audioDirectoryPreview : slot.rowWave.directory_preview)
                                 onActivated: view.controller.exportThreeColumnSlot(slot.itemId)
                             }

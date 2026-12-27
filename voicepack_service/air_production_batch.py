@@ -90,6 +90,19 @@ class AirProductionBatch(QObject):
                 rows, replacements = self._plan(context, store)
                 if type(payload.get("replace_count")) is not int or replacements != payload["replace_count"]:
                     raise ProjectOpsError("submit_rejected", {"detail": "将被替换的音轨数量已变化，请重新确认。"})
+                # Capture edit/gain once at confirmation, before later slots wait in the queue.
+                from voicepack_backend.audio_tracks import read_raw_track_records
+                prefix = "air:" + context.language + ":"
+                keys = [prefix + row["item_id"] for row in rows if row.get("prior_audio_id")]
+                tracks = read_raw_track_records(context.project, keys) if keys else {}
+                for row in rows:
+                    if "index" not in row:
+                        continue
+                    prior = tracks.get(prefix + row["item_id"], {})
+                    if (prior.get("source_item") or prior).get("audio_id") != row["prior_audio_id"]:
+                        prior = {}
+                    row["prior_track"] = [prior.get("base_id", ""), prior.get("edit_revision", 0)]
+                    row["prior_gain_db"] = prior.get("gain_db", 0)
                 first = next((row for row in rows if "index" in row), None)
                 template = None
                 if first is not None:

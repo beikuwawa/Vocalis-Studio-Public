@@ -134,7 +134,7 @@ def plan_compact(root, *, cancelled=None, progress=None):
     export_path = project_record(root, 'audio_exports.json').relative_to(root).as_posix()
     exports = documents.get(export_path, {})
     land = documents.get(project_record(root, 'land_voicepack.json').relative_to(root).as_posix(), {})
-    from .export_settings import ExportSettingsStore, resolve_export_root, _land_export_route
+    from .export_settings import ExportSettingsStore, compact_air_root, resolve_export_root, _land_export_route
     settings, _ = ExportSettingsStore(root).load()
     export_root = resolve_export_root(root, settings)
     for key, record in exports.get('records', {}).items():
@@ -145,7 +145,9 @@ def plan_compact(root, *, cancelled=None, progress=None):
             diagnostics.append({'path': old, 'reason': '正式成品登记的项目或说话人不一致', 'blocking': True})
             continue
         if config['category'] == 'air' and record.get('trigger_id'):
-            target = export_root / 'all' / record['filename']
+            # Legacy receipts may only carry the language in air:<code>:<slot>.
+            language = record.get('language') or (key.split(':', 2)[1] if key.startswith('air:') else config['language'])
+            target = compact_air_root(export_root, config, language) / 'all' / record['filename']
         elif config['category'] == 'land':
             slot = land.get('items', {}).get(record.get('land_slot_id') or record.get('item_id'))
             if not slot:

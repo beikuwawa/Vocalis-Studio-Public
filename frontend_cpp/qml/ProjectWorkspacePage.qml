@@ -194,7 +194,7 @@ Item {
         Math.max(shutterOrigin.y, height - shutterOrigin.y))) + 1
 
     function languageLabel(value) {
-        if (value === "zh" || value === "en" || value === "jp" || value === "ja")
+        if (value === "zh" || value === "en" || value === "jp" || value === "ja" || value === "ru")
             return I18n.text("project.wizard.language." + (value === "ja" ? "jp" : value))
         return value || I18n.text("project.workspace.unknown")
     }

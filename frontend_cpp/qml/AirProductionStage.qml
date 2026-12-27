@@ -271,7 +271,8 @@ Item {
                                      ? "land.audio.generating"
                                      : stage.slot && ["not_exported", "exported"].includes(stage.slot.audioStatus)
                                        ? "land.audio.confirm_action" : "land.audio.generate")
-                    enabled: !!stage.itemKey && (stage.patchDesk || Shell.infer.productionGenerationAllowed) && !stage.controller.audioBusy
+                    enabled: !!stage.itemKey && !stage.controller.airGenerationRestriction
+                             && (stage.patchDesk || Shell.infer.productionGenerationAllowed) && !stage.controller.audioBusy
                              && !stage.controller.generating && stage.controller.textDraft.trim() !== ""
                     onActivated: {
                         if (stage.patchDesk && !Shell.infer.productionGenerationAllowed) stage.configureRequested()
@@ -349,7 +350,8 @@ Item {
                     objectName: "productionRowRetry"
                     compact: true
                     visible: stage.failed
-                    enabled: Shell.infer.productionGenerationAllowed && !stage.controller.generating && !stage.controller.generationRunning
+                    enabled: !stage.controller.airGenerationRestriction && Shell.infer.productionGenerationAllowed
+                             && !stage.controller.generating && !stage.controller.generationRunning
                     label: I18n.text("settings.retry")
                     onActivated: stage.controller.retryGeneration(stage.itemKey)
                 }

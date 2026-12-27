@@ -954,7 +954,8 @@ void start_ui_drive(const Options& opts, QQuickWindow* window,
         || QFileInfo(qEnvironmentVariable("VOCALIS_SETTINGS_DIR")).canonicalFilePath() != directory
         || !fixture.startsWith(directory + QLatin1Char('/'), Qt::CaseInsensitive)
         || !QFileInfo(driver->shots).canonicalFilePath().startsWith(directory + QLatin1Char('/'), Qt::CaseInsensitive)
-        || (language != QLatin1String("zh") && language != QLatin1String("jp") && language != QLatin1String("en"))) {
+        || (language != QLatin1String("zh") && language != QLatin1String("jp")
+            && language != QLatin1String("en") && language != QLatin1String("ru"))) {
       std::fprintf(stderr, "PACKAGING_CONTEXT_FAIL explicit offscreen isolated fixture required\n");
       QCoreApplication::exit(10); return;
     }

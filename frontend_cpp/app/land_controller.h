@@ -177,6 +177,7 @@ class LandController : public QObject {
   Q_PROPERTY(bool canFocusTextRow READ canFocusTextRow NOTIFY selectionGuardChanged)
   Q_PROPERTY(QString category READ category CONSTANT)
   Q_PROPERTY(QString language READ language NOTIFY stateChanged)
+  Q_PROPERTY(QString airGenerationRestriction READ airGenerationRestriction NOTIFY stateChanged)
   Q_PROPERTY(QString noteSpeakerId READ noteSpeakerId NOTIFY stateChanged)
   Q_PROPERTY(QString section READ section NOTIFY stateChanged)
   // 页头身份行：项目名（陆战目录下的项目名由服务给，客户端不拼）。
@@ -353,6 +354,7 @@ class LandController : public QObject {
   bool canFocusTextRow() const;
   QString category() const { return category_; }
   QString language() const { return language_; }
+  QString airGenerationRestriction() const;
   QString noteSpeakerId() const { return note_speaker_id_; }
   QString section() const { return section_; }
   QString projectLabel() const;
@@ -542,13 +544,14 @@ class LandController : public QObject {
 
   // 逐槽音频：导入本地文件、插入 0.1 秒静音、撤销上次音频变更、试听。
   int killEffectCount() const { return kill_effect_count_; }
-  Q_INVOKABLE void importAudio(const QString& path, bool addKillEffect = false);
-  Q_INVOKABLE void removeKillEffect(const QString& id);
+  Q_INVOKABLE QVariantMap airManualTarget(const QString& item_id);
+  Q_INVOKABLE void importAudio(const QString& path, bool addKillEffect = false, QVariantMap target = {});
+  Q_INVOKABLE void removeKillEffect(const QString& id, QVariantMap target = {});
   Q_INVOKABLE void createKillEffect();
   Q_INVOKABLE void requestAirRowWave(const QString& item_id);
   Q_INVOKABLE void prefetchAirRows(int first, int last);
   Q_INVOKABLE bool acceptsAirDrop(const QUrl& url) const;
-  Q_INVOKABLE bool dropAirRow(const QString& item_id, const QUrl& url);
+  Q_INVOKABLE bool dropAirRow(const QString& item_id, const QUrl& url, QVariantMap target = {});
   Q_INVOKABLE bool acceptsLandDrop(const QString& item_id, const QUrl& url) const;
   Q_INVOKABLE bool dropLandRow(const QString& item_id, const QUrl& url);
   Q_INVOKABLE void finishAirDrop(bool accept);
@@ -663,6 +666,7 @@ class LandController : public QObject {
   void enterLyricsSelection();
   void applyLyricsSelection(const QString& operation, const QVariantMap& options);
   void loadAudio();
+  bool takeAirTarget(const QString& item_id, QVariantMap& target);
   void loadPlaybackSource();
   void clearRowWaves();
   void readAirThumbnails();
@@ -683,6 +687,7 @@ class LandController : public QObject {
   bool waitingForSamePlayback(const QVariantMap& payload) const;
   void verifyPlayback(bool play_after, qreal seek_ratio = -1,
                       qreal start_ratio = 0, qreal end_ratio = 1);
+  void adoptRevision(const QVariant& revision);
   void saveTextInternal(bool then_generate);
   void finishTextNavigation();
   void submitGenerate(bool confirm_replace, const QString& item_id = {}, const QString& retry_task = {});
@@ -760,7 +765,7 @@ class LandController : public QObject {
   int thumbnail_first_ = 0, thumbnail_last_ = -1;
   bool thumbnails_in_flight_ = false;
   QString air_drop_id_, air_drop_path_;
-  QVariant air_drop_revision_;
+  QVariantMap air_drop_target_;
 
   bool has_session_ = false;
   bool session_pending_ = false;
@@ -818,6 +823,7 @@ class LandController : public QObject {
   QString draft_base_;
   int draft_text_revision_ = 0;
   bool text_writing_ = false;
+  bool save_requested_again_ = false;
   QString text_save_error_;
   bool store_read_failed_ = false;
   std::function<void()> after_text_saved_;

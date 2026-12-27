@@ -95,7 +95,8 @@ void AudioDeskController::send(const Request& req, bool queued) {
     if (!req.payload.contains("project_id") ||
         (req.generation == generation_ && req.payload.value("project_path").toString() == client_->openedPath()
          && req.payload.value("project_id").toString() == client_->openedProjectId())) {
-      const QString error = params.value("detail", code).toString();
+      const QString detail = params.value("detail").toString();
+      const QString error = !detail.isEmpty() ? detail : !code.isEmpty() ? code : tr("音频调度台请求失败");
       emit replied(req.op, req.id, result, ok ? QString() : error);
     }
     if (queued) {

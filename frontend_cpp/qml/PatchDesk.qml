@@ -170,7 +170,7 @@ Item {
                         Layout.fillWidth: true
                         font.pixelSize: Shell.theme.fontCaption
                         color: Shell.theme.textSecondary
-                        text: qsTr("参考音") + "  " + (Shell.infer.referenceName || qsTr("未选择"))
+                        text: desk.controller.airGenerationRestriction || qsTr("参考音") + "  " + (Shell.infer.referenceName || qsTr("未选择"))
                               + (Shell.infer.productionGenerationHint ? "   ·   " + Shell.infer.productionGenerationHint : "")
                     }
                 }
@@ -264,7 +264,7 @@ Item {
                                      && desk.controller.audioReady
                             onActivated: {
                                 if (desk.current.status === "silence") desk.adoptSilence(desk.currentId, desk.speakerId)
-                                else adoptDialog.open()
+                                else adoptDialog.confirmSource()
                             }
                         }
                         PrimaryButton {
@@ -366,6 +366,18 @@ Item {
 
     FxDialog {
         id: adoptDialog
+        property var targetSlot: ({})
+        property string source: ""
+        function confirmSource() {
+            source = desk.sourcePath
+            if (desk.category === "air") {
+                targetSlot = desk.controller.airManualTarget(desk.slotId)
+                if (!targetSlot.item_id) return
+            }
+            open()
+        }
+        onEscapePressed: close()
+        onClosed: targetSlot = ({})
         title: qsTr("将来源音频导入当前音轨？")
         description: qsTr("将按项目的音轨处理设置导入，可继续剪辑。若只需沿用原文件，无须入轨。")
         actions: [
@@ -373,11 +385,13 @@ Item {
             PrimaryButton {
                 objectName: "patchAdoptSourceConfirm"
                 label: qsTr("导入音轨")
-                enabled: desk.bound && desk.hasSource && !desk.controller.selectionLocked
+                enabled: desk.bound && desk.hasSource && desk.sourcePath === adoptDialog.source
+                         && (desk.category !== "air" || desk.slotId === adoptDialog.targetSlot.item_id)
+                         && !desk.controller.selectionLocked
                          && desk.controller.audioDirectoryPreview && desk.controller.audioReady
                 onActivated: {
                     Shell.tools.patchPlayer.clear()
-                    desk.controller.importAudio(desk.sourcePath)
+                    desk.controller.importAudio(adoptDialog.source, false, adoptDialog.targetSlot)
                     adoptDialog.close()
                 }
             }

@@ -85,17 +85,23 @@ class _LandAudioView(dict):
     """Carry the undo revision used by the current operation, outside the public document."""
 
 
-def _read_sql_land(project, identity, *, slot_keys=None, source_keys=None, family_id=None,
-                   latest_undo=None):
+def _land_lyrics(project, identity, *, readonly=False):
     path = land_lyrics_path(project)
-    # Lyrics remain in their own unchanged format. Validate static identities
-    # once per file revision, leaving indexed audio off this read path.
+    journal = path.with_suffix(".text-rollback")
+    if journal.exists():
+        _recover_text(project, identity, path, journal)
+
     def read_lyrics():
         data = read_json(path)
         _validate_structure(merge_land_document(data, {"revision": 0}), identity)
         return data
 
-    lyrics = cached_value(path, "land_lyrics", read_lyrics)
+    return cached_value(path, "land_lyrics", read_lyrics, readonly=readonly)
+
+
+def _read_sql_land(project, identity, *, slot_keys=None, source_keys=None, family_id=None,
+                   latest_undo=None):
+    lyrics = _land_lyrics(project, identity)
     if family_id is not None:
         slot_keys = tuple(next((family["member_ids"] for family in lyrics["families"]
                                 if family["family_id"] == family_id), ()))
@@ -133,6 +139,11 @@ def _check_cancelled(cancelled):
 
 
 def _project(project, project_id=None, speaker_id=None):
+    root, identity, _ = _project_context(project, project_id, speaker_id)
+    return root, identity
+
+
+def _project_context(project, project_id, speaker_id):
     root = Path(project).resolve()
     descriptor = read_project_descriptor(root)
     if not isinstance(descriptor, dict) or descriptor.get("category") != "land":
@@ -144,7 +155,7 @@ def _project(project, project_id=None, speaker_id=None):
         safe_id(speaker_id, "说话人 ID")
         if speaker_id not in {row.get("id") for row in descriptor.get("speakers", []) if isinstance(row, dict)}:
             raise ValueError("说话人不属于此陆战项目")
-    return root, identity
+    return root, identity, descriptor
 
 
 def source_guard(project):
@@ -653,11 +664,152 @@ def _set_scoped_note(row, note, speaker_id, language):
     return True
 
 
+class LandTextConflict(ValueError):
+    def __init__(self, revision, row):
+        super().__init__("台词或归属已改变，请核对后重试；原数据未覆盖")
+        self.revision = revision
+        self.row = row
+
+
+def _recover_text(project, identity, path, journal):
+    """The JSON swap precedes SQLite COMMIT. Undo only our exact interrupted row."""
+    with audio_state.transaction(project) as db:
+        if not journal.exists():
+            return
+        entry = read_json(journal)
+        if entry["project_id"] != identity:
+            raise ValueError("未完成的台词保存与当前项目不一致")
+        revision = audio_state.read_document(db, "land", keys={})["revision"]
+        if revision == entry["revision"]:
+            lyrics = read_json(path)
+            key = _slot_id(entry["before"]["item_id"])
+            if lyrics["items"][key] != entry["before"]:
+                if object_hash(lyrics["items"][key]) != entry["after"]:
+                    raise ValueError("台词记录已由外部更改；无法自动恢复上次保存")
+                lyrics["items"][key] = entry["before"]
+                _validate_structure(merge_land_document(lyrics, {"revision": 0}), identity)
+                write_json(path, lyrics)
+        journal.unlink()
+
+
+def _save_land_text(project, lyrics, row, revision):
+    """Commit a scoped text edit without reading or rewriting other audio rows."""
+    from .storage import MAX_JSON_BYTES, retry_on_transient_handle, write_text_atomic
+
+    path = land_lyrics_path(project)
+    key = row["item_id"]
+    updated = dict(lyrics, items={**lyrics["items"], key: row})
+    # The existing lyrics file is one JSON document. Stage it before BEGIN
+    # IMMEDIATE. The transient undo row is never a source for normal reads.
+    data = json.dumps(updated, ensure_ascii=False, separators=(",", ":"))
+    if len(data.encode("utf-8")) > MAX_JSON_BYTES:
+        raise ValueError("台词文件超过读取上限，未写入更改")
+    staged = path.with_suffix("." + uuid.uuid4().hex + ".tmp")
+    journal = path.with_suffix(".text-rollback")
+    try:
+        write_text_atomic(staged, data)
+        published = staged.stat()
+        with audio_state.transaction(project) as db:
+            header = audio_state.read_document(db, "land", keys={})
+            _revision(header, revision)
+            if journal.exists():
+                # A concurrent writer died between the read and this transaction.
+                # Its swapped JSON may have been visible to this staged copy.
+                raise ValueError("检测到未完成的台词写入，恢复后请重试")
+            write_json(journal, {"project_id": lyrics["project_id"], "revision": revision,
+                                 "before": lyrics["items"][key], "after": object_hash(row)})
+            header.update(revision=revision + 1, updated_at=utc_now())
+            audio_state.write_document(db, "land", header, changed={})
+            retry_on_transient_handle(lambda: os.replace(staged, path))
+    except (Exception, KeyboardInterrupt):
+        if journal.exists():
+            _recover_text(project, lyrics["project_id"], path, journal)
+        raise
+    finally:
+        staged.unlink(missing_ok=True)
+    # Reuse the already validated document for consecutive edits. A
+    # different file identity must take the normal load/validation path.
+    try:
+        def committed():
+            current = path.stat()
+            if (not os.path.samestat(current, published) or current.st_size != published.st_size
+                    or current.st_mtime_ns != published.st_mtime_ns):
+                raise ValueError("台词文件已更换")
+            return updated
+
+        cached_value(path, "land_lyrics", committed, readonly=True)
+    except (OSError, ValueError):
+        pass  # Cache population is optional after commit.
+
+    # COMMIT released SQLite's write lock. A different process may have
+    # recovered our journal and installed its own. Only remove ours under
+    # the same cross-process exclusion as the original swap.
+    try:
+        with audio_state.transaction(project):
+            if journal.exists() and read_json(journal)["revision"] == revision:
+                journal.unlink()
+    except OSError:
+        pass  # The advanced revision also makes recovery safe on next read.
+
+
+def _edit_land_row(root, identity, config, key, text, expected, speaker_id, language, baseline):
+    from .land_display_groups import display_section, production_groups
+
+    if language != (config.get("language") or "zh"):
+        raise ValueError("制作语种已切换，请重新选择台词")
+    sql = audio_state.enabled(root)
+    if sql:
+        audio = audio_state.read_index(root, "land", keys={"slots": (key,)})
+        lyrics = _land_lyrics(root, identity, readonly=True)
+        revision = audio["revision"]
+    else:
+        lyrics = _read(root, identity, project_audio_paths=False)
+        revision = lyrics["revision"]
+    original = lyrics["items"].get(key)
+    if original is None or display_section(original) not in production_groups(config):
+        raise KeyError(key)
+    default = (config.get("lyrics") or {}).get("default_speaker_id")
+    names = {s["id"]: s["name"] for s in config["speakers"]}
+    owner = land_source_speaker(original, language, default) or speaker_id
+    if owner not in names:
+        raise ValueError("绑定的说话人不属于此陆战项目")
+    row = copy.deepcopy(original)
+
+    def project_row():
+        result = dict(row)
+        if sql:
+            result.update(audio["slots"].get(key, {}))
+        return _show_land_text({"revision": revision, "items": {key: result}},
+                               speaker_id, language, default, names)
+
+    # Legacy callers must still match the whole revision. A newer revision is
+    # safe only for an unchanged text owner, exact prior value and line revision.
+    current = land_text_for(original, owner, language)
+    actual = (current["text_revision"], current["text"],
+              land_source_speaker(original, language, default) or "")
+    stale = expected != revision if baseline is None else baseline != actual
+    if type(expected) is not int or not 0 <= expected <= revision or stale:
+        raise LandTextConflict(revision, project_row()["items"][key])
+    if _set_scoped_text(row, text, owner, language):
+        if sql:
+            _save_land_text(root, lyrics, row, revision)
+        else:
+            lyrics["items"][key] = row
+            lyrics["revision"] += 1
+            _save(root, lyrics)
+        revision += 1
+    return project_row()
+
+
 @project_writer("project")
-def update_land_text(project, item_id, text, expected_revision, *, speaker_id=None, language=None):
+def update_land_text(project, item_id, text, expected_revision, *, speaker_id=None, language=None,
+                     project_id=None, row_only=False, baseline=None):
     text = _text(text)
-    root, identity = _project(project, speaker_id=speaker_id)
-    with source_guard(root):
+    with source_guard(project):
+        root, identity, config = _project_context(project, project_id, speaker_id)
+        if row_only:
+            return _edit_land_row(root, identity, config, _slot_id(item_id), text, expected_revision,
+                                  speaker_id, language, baseline)
         store = _read(root, identity)
         _revision(store, expected_revision)
         row = store["items"].get(_slot_id(item_id))
@@ -898,8 +1050,11 @@ def adopt_generated_result(project, request, inventory):
             source_speaker = frozen.get("source_speaker_id") or speaker
             current_source = row.get("speaker_bindings", {}).get(lyrics_language) or default or speaker
             lyrics = land_text_for(row, source_speaker, lyrics_language)
-            same = (current_source == source_speaker and lyrics["text"] == frozen.get("text") and lyrics["text_revision"] == frozen.get("text_revision")
-                and current.get("audio_id", "") == frozen.get("prior_audio_id", ""))
+            # A newer desk/import candidate may be registered but not sealed yet.
+            # Its predecessor is still current, so prior_audio_id alone is insufficient.
+            same = (not row.get("pending_generated_audio") and current_source == source_speaker
+                    and lyrics["text"] == frozen.get("text") and lyrics["text_revision"] == frozen.get("text_revision")
+                    and current.get("audio_id", "") == frozen.get("prior_audio_id", ""))
             if output["status"] != "succeeded":
                 if output["status"] == "failed":
                     diagnostics = row.setdefault("task_diagnostics", {})
@@ -939,12 +1094,17 @@ def adopt_generated_result(project, request, inventory):
             if same:
                 if replacing:
                     audio.update(replace_current_only=True, replace_prior_audio_id=frozen.get("prior_audio_id", ""))
+                    if "prior_track" in frozen:
+                        audio["replace_prior_track"] = frozen["prior_track"]
+                    if "prior_gain_db" in frozen:
+                        audio["replace_prior_gain_db"] = frozen["prior_gain_db"]
                     row["pending_generated_audio"] = audio
                 else:
                     _set_current(store, row, audio)
                 summary["adopted"].append(key)
             else:
-                audio["conflict"] = "生成期间文字或当前音频已改变；未替换"
+                audio["conflict"] = ("此槽已有待处理候选；未替换" if row.get("pending_generated_audio")
+                                     else "生成期间文字或当前音频已改变；未替换")
                 if not replacing:
                     _append_history(row, audio)
                 summary["conflicts"].append(key)
@@ -1120,7 +1280,7 @@ def _cleanup_key(root, value):
     return os.path.normcase(str(Path(path).resolve()))
 
 
-def _discard_staged_sources(root, staged):
+def _discard_staged_sources(root, staged, *, air=False):
     """Compensating cleanup for a source transaction that never committed.
 
     Only bytes this batch itself created may disappear: the legacy private
@@ -1137,7 +1297,10 @@ def _discard_staged_sources(root, staged):
     try:
         if audio_state.enabled(root):
             keys = [item["source_id"] for item in staged]
-            sources = audio_state.read_index(root, "land", keys={"sources": keys})["sources"]
+            sources = audio_state.read_index(root, "air" if air else "land", keys={"sources": keys})["sources"]
+        elif air:
+            from .air_voicepack import load_air_store
+            sources = load_air_store(root).get("audio_sources") or {}
         else:
             sources = load_land_store(root).get("sources") or {}
         for record in sources.values():
@@ -1204,6 +1367,11 @@ def register_land_sources(project, specs, expected_revision, cancelled=None, *, 
         raise
 
 
+def track_version(track):
+    """Clip and fader changes do not advance the land document revision."""
+    return (track.get("base_id"), track.get("edit_revision"), track.get("export_sha256"), track.get("gain_db", 0))
+
+
 def _commit_staged_sources(root, identity, staged, expected_revision, cancelled, *, replace_current_only=False,
                            desk_registration=None, locked_track_settings=None, ffmpeg_path=None):
     """Commit metadata for already staged bytes; caller owns byte cleanup."""
@@ -1219,19 +1387,17 @@ def _commit_staged_sources(root, identity, staged, expected_revision, cancelled,
                       slot_keys=keys, source_keys=(), latest_undo=1)
         _revision(store, expected_revision)
         records = []
-        lyrics_language = None
+        config = read_project_descriptor(root)
+        lyrics_language = config.get("language") or "zh"
+        default_speaker = (config.get("lyrics") or {}).get("default_speaker_id")
         checked_assets = set()
         for prepared in staged:
             _check_cancelled(cancelled)
             key, source_id = prepared["slot_id"], prepared["source_id"]
             row = store["items"][key]
-            source_speaker = None
-            if row.get("speaker_texts") or row.get("speaker_bindings"):
-                if not lyrics_language:
-                    config = read_project_descriptor(root)
-                    lyrics_language = config.get("language") or "zh"
-                    default_speaker = (config.get("lyrics") or {}).get("default_speaker_id")
-                source_speaker = row.get("speaker_bindings", {}).get(lyrics_language) or default_speaker
+            # Even an untouched empty slot may have a project-level lyrics
+            # binding. It is independent of who owns the imported WAV.
+            source_speaker = land_source_speaker(row, lyrics_language, default_speaker)
             lyrics = land_text_for(row, source_speaker or prepared["speaker_id"], lyrics_language)
             target_language = prepared["metadata"].get("target_language") or prepared["metadata"].get("language") or "all_zh"
             if not isinstance(target_language, str) or not target_language.strip() or "\x00" in target_language:
@@ -1255,11 +1421,7 @@ def _commit_staged_sources(root, identity, staged, expected_revision, cancelled,
                 "specification": prepared["specification"],
                 "status": "succeeded", "created_at": utc_now(), "external_source_path": str(prepared["source"]),
                 "copy_origin": prepared["copy_origin"]}
-            if lyrics is not row:
-                record["lyrics_language"] = lyrics_language
-            if source_speaker:
-                record["source_speaker_id"] = source_speaker
-                record["lyrics_language"] = lyrics_language
+            record.update(lyrics_language=lyrics_language, source_speaker_id=source_speaker or "")
             if "completed_export" in prepared["metadata"]:
                 record["metadata"] = {"completed_export": copy.deepcopy(prepared["metadata"]["completed_export"])}
             if desk_registration is not None:
@@ -1280,8 +1442,6 @@ def _commit_staged_sources(root, identity, staged, expected_revision, cancelled,
                               replace_prior_track=replacement["track"], replace_prior_gain_db=replacement["gain"],
                               preserve_prior_audio=True)
                 record.setdefault("metadata", {})["external_track_replacement"] = True
-                if lyrics_language:
-                    record["lyrics_language"] = lyrics_language
             if prepared.get("source_storage"):
                 record["source_storage"] = prepared["source_storage"]
             else:
@@ -1315,20 +1475,21 @@ def _commit_staged_sources(root, identity, staged, expected_revision, cancelled,
         from .audio_export import item_export_key
         from .land_audio import adopt_locked_land_copies
 
-        source_tracks = {
-            item_export_key(prepared["metadata"]["source_item"]): prepared["metadata"]["source_track"]
-            for prepared in staged if prepared["kind"] == "copy"
-        }
+        frozen_tracks = {}
+        for prepared in staged:
+            metadata = prepared["metadata"]
+            if prepared["kind"] == "copy":
+                frozen_tracks[item_export_key(metadata["source_item"])] = track_version(metadata["source_track"])
+            if metadata.get("prior_track"):
+                frozen_tracks[item_export_key({"scope": "land", "item_id": prepared["slot_id"]})] = metadata["prior_track"]
 
         def publish_tracks(value, commit_sources):
             def commit_checked_sources():
-                if source_tracks:
-                    index = audio_state.read_index(root, "tracks", keys={"records": source_tracks})
-                    for key, track in source_tracks.items():
-                        record = index["records"].get(key, {})
-                        if any(record.get(field) != track.get(field)
-                               for field in ("base_id", "edit_revision", "export_sha256")):
-                            raise ValueError("确认后来源音轨版本已改变，请重新预览")
+                if frozen_tracks:
+                    index = audio_state.read_index(root, "tracks", keys={"records": frozen_tracks})
+                    for key, version in frozen_tracks.items():
+                        if track_version(index["records"].get(key, {})) != version:
+                            raise ValueError("确认后来源或目标音轨版本已改变，请重新预览")
                 commit_sources()
 
             records = adopt_locked_land_copies(root, [land_audio_item(value["items"][key]) for key in keys],
@@ -1348,35 +1509,57 @@ def register_land_source(project, slot_id, source_path, kind, speaker_id, expect
         replace_current_only=replace_current_only)
 
 
-def check_land_current_source(project, item, source=None, expected_sha=None, *, _snapshot=None):
-    root, identity = _project(project, item.get("project_id"), item.get("speaker_id"))
+def candidate_lyrics(row, candidate, config):
+    """Resolve only the registered candidate, never an IPC-supplied source kind."""
+    language = candidate.get("lyrics_language") or candidate["language"]
+    assigned = land_source_speaker(row, language, (config.get("lyrics") or {}).get("default_speaker_id"))
+    frozen = candidate.get("source_speaker_id")
+    if (candidate.get("source_kind") in SOURCE_KINDS and candidate.get("source_id")
+            and candidate["source_id"] == candidate["audio_id"] == candidate["task_id"]):
+        # Older manual entries omitted the binding on blank lines. New entries
+        # explicitly freeze even the absence of a binding.
+        if "source_speaker_id" in candidate and (assigned or "") != frozen:
+            raise ValueError("目标槽位的台词绑定已改变，请重新确认；已保留当前音轨。")
+        owner = assigned or candidate["speaker_id"]
+    else:
+        owner = frozen or candidate["speaker_id"]
+        if (assigned or candidate["speaker_id"]) != owner:
+            raise ValueError("台词来源已改变，生成结果未替换当前音轨")
+    return land_text_for(row, owner, language)
+
+
+def check_land_current_source(project, item, source=None, expected_sha=None, *, _snapshot=None, _undo=False, _preview=False):
     key = _slot_id(item.get("land_slot_id") or item.get("item_id"))
-    with source_guard(root):
+    with source_guard(project):
+        root, identity, config = _project_context(project, item.get("project_id"), item.get("speaker_id"))
         store = _snapshot if _snapshot is not None else _read(
             root, identity, project_audio_paths=False, slot_keys=(key,), source_keys=(), latest_undo=0)
         row = store["items"].get(key)
         current = (row or {}).get("current_audio") or {}
         candidate = (row or {}).get("pending_generated_audio") or {}
-        if (item.get("replace_current_only") and candidate.get("audio_id") == item.get("audio_id")
+        if (not _preview and item.get("replace_current_only") and candidate.get("audio_id") == item.get("audio_id")
                 and candidate.get("replace_prior_audio_id", "") == current.get("audio_id", "")):
             current = candidate
-        config = read_project_descriptor(root)
+        # Undo restores an already validated historical recording, never its
+        # former text. Normal publishing must still match the current lyrics.
+        historical = (_undo and _snapshot is not None and current is not candidate
+                      and current.get("source_kind") in SOURCE_KINDS
+                      and any(old.get("audio_id") == current.get("audio_id")
+                              and old.get("sha256") == current.get("sha256")
+                              for old in (row or {}).get("history", ())))
         tool_external = (config.get("workflow") == "tools"
             and current.get("source_kind") in SOURCE_KINDS)
         lyrics_language = current.get("lyrics_language") or item.get("language")
         source_speaker = current.get("source_speaker_id") or item.get("speaker_id")
-        lyrics = land_text_for(row or {}, source_speaker, lyrics_language)
-        if candidate and current == candidate and row:
-            bound_speaker = row.get("speaker_bindings", {}).get(lyrics_language) or (config.get("lyrics") or {}).get("default_speaker_id")
-            if bound_speaker and source_speaker != bound_speaker:
-                raise ValueError("台词来源已改变，生成结果未替换当前音轨")
+        lyrics = (candidate_lyrics(row, candidate, config) if candidate and current is candidate
+                  else land_text_for(row or {}, source_speaker, lyrics_language))
         if (not row or item.get("scope") != "land" or item.get("trigger_id") != key
                 or current.get("audio_id") != item.get("audio_id")
                 or current.get("sha256") != item.get("sha256")
                 or current.get("speaker_id") != item.get("speaker_id")
                 or current.get("task_id") != item.get("task_id")
                 or current.get("text_revision") != item.get("text_revision") or current.get("text") != item.get("text")
-                or (not tool_external and (lyrics["text_revision"] != item.get("text_revision") or lyrics["text"] != item.get("text")))):
+                or (not _preview and not historical and not tool_external and (lyrics["text_revision"] != item.get("text_revision") or lyrics["text"] != item.get("text")))):
             raise ValueError("陆战当前音频或文字修订已改变，旧结果不可覆盖")
         path = resolve_project_path(root, current.get("audio_path") or current.get("path", ""))
         if source is not None and resolve_project_path(root, source) != path:
@@ -1387,7 +1570,7 @@ def check_land_current_source(project, item, source=None, expected_sha=None, *, 
 
 
 def validate_land_source(project, item, source, project_id, speaker_id, source_id, *, _snapshot=None,
-                         _checked_files=None):
+                         _checked_files=None, _undo=False, _preview=False):
     root, identity = _project(project, project_id, speaker_id)
     source_id = safe_id(source_id, "来源 ID")
     with source_guard(root):
@@ -1432,7 +1615,7 @@ def validate_land_source(project, item, source, project_id, speaker_id, source_i
                     _checked_files.add(proof)
             # The source registry is the sole authority in this format. Old
             # source.json files remain required only for the historical layout.
-            check_land_current_source(root, item, path, record["sha256"], _snapshot=store)
+            check_land_current_source(root, item, path, record["sha256"], _snapshot=store, _undo=_undo, _preview=_preview)
             return copy.deepcopy(record)
         if record.get("source_storage") == compact_audio.LAND_RAW_MODE:
             path = compact_audio.land_source_path(root, speaker_id, source_id)
@@ -1448,7 +1631,7 @@ def validate_land_source(project, item, source, project_id, speaker_id, source_i
             else:
                 from .audio_tracks import validate_adopted_land_source
                 validate_adopted_land_source(root, record)
-            check_land_current_source(root, item, path, record["sha256"], _snapshot=store)
+            check_land_current_source(root, item, path, record["sha256"], _snapshot=store, _undo=_undo, _preview=_preview)
             return copy.deepcopy(record)
         directory = audio_path(root, speaker_id, "zh", "generated") / source_id
         path = resolve_project_path(root, source)
@@ -1465,7 +1648,7 @@ def validate_land_source(project, item, source, project_id, speaker_id, source_i
                 or file_hash(path) != record["sha256"]
                 or _source_info(path, record["source_kind"], record.get("copy_origin")) != record["specification"]):
             raise ValueError("陆战来源文件或清单已改变，未继续处理")
-        check_land_current_source(root, item, path, record["sha256"], _snapshot=store)
+        check_land_current_source(root, item, path, record["sha256"], _snapshot=store, _undo=_undo, _preview=_preview)
         return copy.deepcopy(record)
 
 
@@ -1490,6 +1673,7 @@ def undo_current_audio(project, expected_revision):
             prior_sources = [(change.get("before") or {}).get("source_id") for change in operation["items"]]
             store = _read(root, identity, project_audio_paths=False, slot_keys=keys,
                           source_keys=[key for key in prior_sources if key], latest_undo=1)
+            _revision(store, expected_revision)
         for change in operation["items"]:
             row = store["items"].get(change.get("item_id"))
             if not row or (row.get("current_audio") or {}).get("audio_id") != change.get("after_audio_id"):
@@ -1498,7 +1682,14 @@ def undo_current_audio(project, expected_revision):
             row = store["items"][change["item_id"]]
             previous = copy.deepcopy(change.get("before"))
             row["current_audio"] = previous
-            row["status"] = ("completed" if previous.get("text") == row["text"] and previous.get("text_revision") == row["text_revision"] else "stale") if previous else ("pending" if row["ready"] else "needs_text")
+            if previous:
+                lyrics = land_text_for(row, previous.get("source_speaker_id") or previous["speaker_id"],
+                                       previous.get("lyrics_language") or previous["language"])
+                matches = (previous.get("text") == lyrics["text"]
+                           and previous.get("text_revision") == lyrics["text_revision"])
+                row["status"] = "completed" if matches else "stale"
+            else:
+                row["status"] = "pending" if row["ready"] else "needs_text"
             row["last_error"] = ""
         store["undo"].pop()
         store["revision"] += 1

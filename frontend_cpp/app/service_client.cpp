@@ -343,7 +343,7 @@ void ServiceClient::start() {
       return;
     }
     // M6 陆战：音频准备与导出进度/完成回推交给 LandController。
-    if (env.op == "land.audio.changed" || env.op == "land.export.progress"
+    if (env.op == "land.revision.changed" || env.op == "land.audio.changed" || env.op == "land.export.progress"
         || env.op == "land.export.done" || env.op == "land.generated"
         || env.op == "air.audio.changed" || env.op == "air.export.progress"
         || env.op == "air.export.done" || env.op == "air.generated"

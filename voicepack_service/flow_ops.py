@@ -1737,8 +1737,6 @@ class FlowOps:
 
     def air_submit(self, frozen_items, language, *, postprocess_settings=None, synthesis=None) -> str:
         """Submit one air slot; target language never rewrites reference language."""
-        if language not in ("zh", "jp", "en"):
-            raise ProjectOpsError("bad_params", {"field": "language"})
         return self._slot_submit(frozen_items, "air_context", language=language,
                                  postprocess_settings=postprocess_settings, synthesis=synthesis)
 
@@ -1760,12 +1758,18 @@ class FlowOps:
             raise ProjectOpsError("bad_params", {"field": "items"})
         if postprocess_settings is not None and not isinstance(postprocess_settings, dict):
             raise ProjectOpsError("bad_params", {"field": "postprocess_settings"})
+        if context_key == "air_context":
+            from voicepack_backend import air_voicepack as air
+            if language not in air.ENABLED_LANGUAGES:
+                raise ProjectOpsError("bad_params", {"field": "language"})
         session = self._session()
         if session["config"].get("workflow", "gsv") == "tools":
             raise ProjectOpsError("bad_params", {"field": "workflow"})
         category = "air" if context_key == "air_context" else "land"
         if session["config"].get("category") != category:
             raise ProjectOpsError("bad_params", {"field": "category"})
+        if category == "air" and language == "ru":
+            raise ProjectOpsError("air_russian_gsv_unsupported", {})
         try:
             store, version, draft_language, v5 = self._synthesis_store()
             data, _revision = store.load(draft_language)
@@ -1795,6 +1799,8 @@ class FlowOps:
             raise ProjectOpsError("bad_params", {"field": "synthesis"})
         # The voice language is selectable. The frozen context still owns the output slot and path.
         target_language = incoming.get("text_lang") or language or draft.get("text_lang") or draft_language
+        if category == "air" and target_language == "ru":
+            target_language = air.audio_target_language(language)
         incoming.update({"text": str(frozen_items[0].get("text") or ""),
                          "text_lang": _LANGUAGE_CODES.get(target_language, target_language)})
         request = self._infer_request(incoming, slot_reference_error=category + "_audio_reference_missing")
@@ -1830,6 +1836,8 @@ class FlowOps:
         session = self._session()
         self.train.require_model_context(payload)
         text = str(payload.get("text") or "").strip()
+        if (payload.get("text_lang") or session["config"].get("language")) == "ru":
+            raise ProjectOpsError("air_russian_gsv_unsupported", {})
         card_row = None
         card_store = None
         card_id = str(payload.get("card_id") or "")
