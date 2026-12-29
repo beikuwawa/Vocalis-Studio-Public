@@ -781,6 +781,7 @@ y69XWdnisAiE6igqjcY3NC4RFRUXF8klUpyRDiGEEEIIobqAQqHQ6AwdLr+y+iyQMLiAUJ2mw+FV7mcK
 GeUAAAAASUVORK5CYII="><span aria-hidden="true" class="mark" style="left:66.55%;top:61.63%;width:15.54%;height:37.21%"><i>1</i></span></div><figcaption>图 2　把 WAV 拖到 v1 行橙框内，看到接收提示再松手。留意文件名末尾的 _v1.wav。</figcaption></figure>
 <ol style="counter-reset:step 3">
 <li><strong>试听，裁掉多余的空白</strong>点「当前音轨」下方的「试听」。在大波形上按住鼠标左键，从句首前一点拖到句尾后一点，选中<strong style="display:inline;font-size:inherit">要留下的声音</strong>。点「保留选区」，再听一次。开头或尾音被切掉了，就点「撤销剪辑」重新选。这次练习的示例音频从 4.77 秒剪到 3.48 秒。</li>
+<li><strong>也可以自动裁掉首尾静音</strong>在语音工作台或空战、陆战的「当前音轨」上点「掐头去尾」。无需框选，句中停顿会保留。请试听开头和尾音，必要时点「撤销剪辑」。如果没有可裁剪的静音，音轨保持原样。悬浮音频调度台仍用手动选区。</li>
 </ol>
 <figure><div class="shot"><img alt="已打开的当前音轨，标出试听和保留选区" width="1068" height="315" src="data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAABCwAAAE7CAIAAACZm4dDAAAACXBIWXMAAA7EAAAOxAGVKw4bAAAgAElEQVR4nOzddVgUWxsA8Hc72KVRMDBAAVtRLFTs7u5W
 7G6xu7u7W691TezuAEHEQAkll2V7Z+f7Y/z2rlvkLiDv77nPfWbPnjkxs+q8c86ZoZEkCQAJcVHOru6AEEIIIYQQQpaUEBdFz+02IIQQQgghhAoWDEIQQggh
@@ -1642,6 +1643,7 @@ GQAAAABJRU5ErkJggg=="><span aria-hidden="true" class="mark" style="left:56.55%;t
 <li><strong>先格式化，再分别训练</strong>在「数据集格式化」点「一键三连」，等 1A、1B、1C 都成功。遇到多个数据集时，选与当前说话人、标注和版本相符的那一个。分别进入 SoVITS 和 GPT，按本机能力设置参数，点「开始训练」。手动保留模式还要选定并保存权重，等验证完成。</li>
 <li><strong>选一对权重，先试听一句</strong>打开「组合 / 试听」。训练过就选「项目训练模型」，自己准备了文件就选「自提供模型」，分别选 GPT 的 .ckpt 和 SoVITS 的 .pth。按提示核对底模，点「配置并确认组合」。到「参考卡设置」选择或添加参考录音、逐字文本和参考语种。选择要生成的语种，输入一句话试听。</li>
 <li><strong>把声音放回游戏条目</strong>试听满意后进入音频制作，选一个槽位，核对台词、当前说话人和参考卡，再生成。处理结束后在「当前音轨」试听，按需剪辑并导出。</li>
+<li><strong>重新生成时和原音轨对比</strong>用「单次批量生成」一次生成多个候选。已有音轨会固定在候选列表上方，试听包含现有剪辑和增益。默认选中「当前音轨」，点「保留当前音轨」即可退出。想替换时，选中新候选再点「导入音轨」。相似度只用于比较音色，请听过再决定。</li>
 </ol>
 <div class="result"><b>成功标志</b><p>目标槽位有可播放的音轨。导出后从「打开成品」找 WAV。训练权重留在模型管理中，试听生成的样音不会代替正式导出的成品。</p></div>
 </section>

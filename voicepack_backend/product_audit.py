@@ -20,6 +20,10 @@ from .ui_i18n import tr
 
 AUDIT_ENTRY_LIMIT = 50000
 _EXPORT_MANIFEST = re.compile(r'manifest_([0-9a-f]{32})\.json')
+# Delivery receipts include the complete edit state and history for every
+# published clip. A 312-slot export already exceeded 4 MiB. Keep a bounded
+# allowance for deeper histories without changing limits on other documents.
+_EXPORT_MANIFEST_BYTES = 64 * 1024 * 1024
 
 
 class AuditScopeError(RuntimeError):
@@ -53,7 +57,9 @@ def _is_export_manifest(path, export_id, project_id, cached, headers):
         if saved.get('manifest_project') == project_id and tuple(saved.get('fingerprint', ())) == fingerprint:
             headers[key] = saved
             return saved['export_manifest']
-        document = read_json(path)
+        document = read_json(path, limit=_EXPORT_MANIFEST_BYTES)
+        if _fingerprint(path) != fingerprint:
+            return False  # Replaced while reading. Never cache mismatched bytes.
     except (OSError, ValueError, RecursionError):
         return False
     owned = (isinstance(document, dict) and document.get('schema_version') == 2

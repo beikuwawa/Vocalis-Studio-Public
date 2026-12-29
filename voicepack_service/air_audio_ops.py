@@ -328,7 +328,7 @@ class AirAudioOps(LandOps):
                 if len(frozen) != 1:
                     raise ProjectOpsError("land_text_empty", {"item_id": item_id})
                 frozen[0]["replace_current_only"] = True
-                if "expected_text_revision" in payload:
+                if batch is not None or "expected_text_revision" in payload:
                     from voicepack_backend.audio_tracks import get_locked_track_record
 
                     current = air.air_audio_item(row)
@@ -345,7 +345,7 @@ class AirAudioOps(LandOps):
                 if batch is not None:
                     request = self.flow._slot_request(frozen, "air_context", language=context.language,
                         postprocess_settings=settings, synthesis=payload.get("synthesis"))
-                    return batch.start(self, "air", payload, request, row)
+                    return batch.start(self, "air", payload, request, row, track)
                 self._adoption_instance()
                 task_id = self.flow.air_submit(frozen, context.language, postprocess_settings=settings,
                                                 synthesis=payload.get("synthesis"))

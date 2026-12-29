@@ -9,6 +9,7 @@ Popup {
     required property var controller
     readonly property var batch: controller.batchState
     readonly property bool resultsReady: batch.status === "ready"
+    readonly property bool keeping: !!batch.current_track && controller.batchSelection === batch.current_track.number
     readonly property var candidates: resultsReady || controller.batchAdopting ? batch.candidates || [] : []
 
     objectName: visible ? "productionBatchDialog" : ""
@@ -36,6 +37,57 @@ Popup {
         color: Shell.theme.surface
         radius: Shell.theme.radiusLg
         border.color: Shell.theme.borderStrong
+    }
+
+    component ComparisonRow: Rectangle {
+        id: candidate
+        required property var modelData
+        readonly property int number: modelData.number || 0
+        readonly property bool current: number < 0
+        readonly property bool playing: dialog.controller.batchPlaying === number
+        readonly property bool scored: typeof modelData.score === "number" && Number.isFinite(modelData.score)
+        objectName: current ? "productionBatchCurrent" : "productionBatchCandidate:" + number
+        implicitHeight: Math.max(42, candidateRow.implicitHeight + 8)
+        radius: Shell.theme.radiusMd
+        color: dialog.controller.batchSelection === number ? Shell.theme.tint : current ? Shell.theme.surfaceAlt : Shell.theme.surface
+        border.color: dialog.controller.batchSelection === number ? Shell.theme.accent : Shell.theme.border
+
+        RowLayout {
+            id: candidateRow
+            anchors.fill: parent
+            anchors.leftMargin: Shell.theme.spaceSm
+            anchors.rightMargin: Shell.theme.spaceSm
+            spacing: width < 420 ? Shell.theme.spaceXs : Shell.theme.spaceMd
+
+            RadioButton {
+                objectName: "productionBatchSelect:" + candidate.number
+                text: candidate.current ? dialog.label("current") : dialog.label("candidate", {number: candidate.number})
+                checked: dialog.controller.batchSelection === candidate.number
+                ButtonGroup.group: selectionGroup
+                enabled: !dialog.controller.batchAdopting
+                onClicked: dialog.controller.selectBatchCandidate(candidate.number)
+            }
+            FxButton {
+                objectName: "productionBatchPlay:" + candidate.number
+                compact: true
+                label: dialog.label(candidate.playing ? "stop" : "play")
+                enabled: !dialog.controller.batchAdopting
+                onActivated: dialog.controller.playBatchCandidate(candidate.number)
+            }
+            Text {
+                text: dialog.label("duration", {seconds: ((candidate.modelData.duration_ms || 0) / 1000).toFixed(2)})
+                color: Shell.theme.textSecondary
+                font.pixelSize: Shell.theme.fontCaption
+            }
+            Item { Layout.fillWidth: true }
+            Text {
+                text: candidate.scored
+                      ? dialog.label("similarity", {score: candidate.modelData.score.toFixed(3)})
+                      : dialog.label("unscored")
+                color: candidate.scored ? Shell.theme.accentText : Shell.theme.textSecondary
+                font.pixelSize: Shell.theme.fontCaption
+            }
+        }
     }
 
     contentItem: ColumnLayout {
@@ -116,6 +168,11 @@ Popup {
                 }
             }
         }
+        ComparisonRow {
+            Layout.fillWidth: true
+            visible: !!dialog.batch.current_track && (dialog.resultsReady || dialog.controller.batchAdopting)
+            modelData: dialog.batch.current_track || ({})
+        }
         ListView {
             id: results
             objectName: "productionBatchResults"
@@ -123,61 +180,23 @@ Popup {
             Layout.fillWidth: true
             Layout.fillHeight: true
             Layout.preferredHeight: Math.min(328, contentHeight)
+            Layout.minimumHeight: 48
             clip: true
             spacing: Shell.theme.spaceXs
             boundsBehavior: Flickable.StopAtBounds
             model: dialog.candidates
             ScrollBar.vertical: VScrollBar { policy: ScrollBar.AsNeeded; compact: true }
-            delegate: Rectangle {
-                id: candidate
-                required property var modelData
-                readonly property int number: modelData.number
-                readonly property bool playing: dialog.controller.batchPlaying === number
-                readonly property bool scored: typeof modelData.score === "number" && Number.isFinite(modelData.score)
-                objectName: "productionBatchCandidate:" + number
+            delegate: ComparisonRow {
                 width: results.width - (results.contentHeight > results.height ? 10 : 0)
-                height: Math.max(42, candidateRow.implicitHeight + 8)
-                radius: Shell.theme.radiusMd
-                color: dialog.controller.batchSelection === number ? Shell.theme.tint : Shell.theme.surface
-                border.color: dialog.controller.batchSelection === number ? Shell.theme.accent : Shell.theme.border
-
-                RowLayout {
-                    id: candidateRow
-                    anchors.fill: parent
-                    anchors.leftMargin: Shell.theme.spaceSm
-                    anchors.rightMargin: Shell.theme.spaceSm
-                    spacing: Shell.theme.spaceMd
-
-                    RadioButton {
-                        text: dialog.label("candidate", {number: candidate.number})
-                        checked: dialog.controller.batchSelection === candidate.number
-                        ButtonGroup.group: selectionGroup
-                        enabled: !dialog.controller.batchAdopting
-                        onClicked: dialog.controller.selectBatchCandidate(candidate.number)
-                    }
-                    FxButton {
-                        objectName: "productionBatchPlay:" + candidate.number
-                        compact: true
-                        label: dialog.label(candidate.playing ? "stop" : "play")
-                        enabled: !dialog.controller.batchAdopting
-                        onActivated: dialog.controller.playBatchCandidate(candidate.number)
-                    }
-                    Text {
-                        text: dialog.label("duration", {seconds: (candidate.modelData.duration_ms / 1000).toFixed(2)})
-                        color: Shell.theme.textSecondary
-                        font.pixelSize: Shell.theme.fontCaption
-                    }
-                    Item { Layout.fillWidth: true }
-                    Text {
-                        visible: candidate.scored || !!dialog.batch.scoring_backend
-                        text: candidate.scored
-                              ? dialog.label("similarity", {score: candidate.modelData.score.toFixed(3)})
-                              : dialog.label("unscored")
-                        color: candidate.scored ? Shell.theme.accentText : Shell.theme.textSecondary
-                        font.pixelSize: Shell.theme.fontCaption
-                    }
-                }
             }
+        }
+        Text {
+            Layout.fillWidth: true
+            visible: dialog.resultsReady && !!dialog.batch.scoring_backend
+            text: dialog.label("score_hint")
+            color: Shell.theme.textSecondary
+            wrapMode: Text.Wrap
+            font.pixelSize: Shell.theme.fontCaption
         }
         Text {
             Layout.fillWidth: true
@@ -202,9 +221,13 @@ Popup {
             }
             PrimaryButton {
                 objectName: "productionBatchAdopt"
-                label: dialog.label("adopt")
-                enabled: dialog.resultsReady && dialog.controller.batchSelection > 0 && !dialog.controller.batchAdopting
-                onActivated: dialog.controller.adoptBatchCandidate()
+                label: dialog.label(dialog.keeping ? "keep" : "adopt")
+                enabled: dialog.resultsReady && (dialog.keeping || dialog.controller.batchSelection > 0)
+                         && !dialog.controller.batchAdopting
+                onActivated: {
+                    if (dialog.keeping) dialog.controller.cancelBatchGeneration()
+                    else dialog.controller.adoptBatchCandidate()
+                }
             }
         }
     }

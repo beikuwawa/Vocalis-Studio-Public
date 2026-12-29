@@ -106,6 +106,51 @@ def _commit(state, segments):
     return result
 
 
+def trim_silence_range(path):
+    """Half-open frames on the edited, pre-fader PCM. Never join internal pauses."""
+    audio = read_pcm_wave(path)
+    rate, frames = audio["rate"], audio["frames"]
+    if frames < rate * 0.2:
+        return None
+    channels, width = audio["channels"], audio["width"]
+    pcm = memoryview(audio["pcm"])
+    stride = width * channels
+    window = round(rate * 0.010)
+    margin = round(rate * 0.050)
+    full_scale = window * (1 << (8 * width - 1)) ** 2
+    threshold = full_scale * 10 ** (-48 / 10)
+    # Only a sustained -48 dBFS anchor establishes speech. Once found,
+    # retain quieter continuous consonants/breaths down to -60 dBFS too.
+    quiet = full_scale * 1e-6
+
+    def padding(tail):
+        run = soft_run = 0
+        edge = None
+        for offset in range(0, frames - window + 1, window):
+            start = frames - offset - window if tail else offset
+            block = pcm_samples(pcm[start * stride:(start + window) * stride], width)
+            # Per-channel RMS avoids phase cancellation and downmix attenuation.
+            energy = max(sum(x * x for x in block[c::channels]) for c in range(channels))
+            soft_run = soft_run + 1 if energy >= quiet else 0
+            if soft_run == 2 and edge is None:
+                edge = offset - window
+            run = run + 1 if energy >= threshold else 0
+            if run == 3:
+                return edge
+        return None
+
+    first = padding(False)
+    if first is None:
+        return None
+    last = padding(True)
+    if last is None or frames - first - last < 6 * window:
+        return None
+    # Leave short edges alone, including rounding residue on a second pass.
+    left = first - margin if first >= margin + 2 * window else 0
+    right = last - margin if last >= margin + 2 * window else 0
+    return (left, frames - right) if left or right else None
+
+
 def keep_selection(state, start_frame, end_frame):
     _selection(state, start_frame, end_frame)
     return _commit(state, timeline_segments(state, start_frame, end_frame))

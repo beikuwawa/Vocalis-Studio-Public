@@ -1410,16 +1410,22 @@ def commit_track_edit(project, item, track, operation, selection=None, cancelled
     project = Path(project).resolve()
     frozen = copy.deepcopy(track)
     item = _scope(item, frozen)
-    source_tokens = {frozen[field]: file_token(frozen[field])
-                     for field in ("base_audio_path", "audio_path")}
+    sources = {frozen["base_audio_path"]: frozen["base_sha256"],
+               frozen["audio_path"]: frozen["export_sha256"]}
+    source_tokens = {path: file_token(path) for path in sources}
     validate_track_record(project, frozen, item, cancelled=cancelled)
     from .audio_edits import (keep_selection, remove_selection, undo_edit, redo_edit,
-        restore_original, write_edit_wave)
-    actions = {"keep": keep_selection, "remove": remove_selection, "undo": undo_edit,
+        restore_original, trim_silence_range, write_edit_wave)
+    actions = {"keep": keep_selection, "trim_silence": keep_selection, "remove": remove_selection, "undo": undo_edit,
         "redo": redo_edit, "restore": restore_original, "restore_original": restore_original}
     if operation not in actions:
         raise ValueError("未知音轨编辑操作：" + str(operation))
-    if operation in ("keep", "remove"):
+    if operation == "trim_silence":
+        selection = trim_silence_range(frozen["audio_path"])
+        if selection is None:
+            # No edit, no new delivery, undo entry or index write.
+            return frozen
+    if operation in ("keep", "remove", "trim_silence"):
         if not isinstance(selection, (list, tuple)) or len(selection) != 2:
             raise ValueError("音轨裁剪需要有效的开始、结束帧")
         state = actions[operation](frozen["edit_state"], *selection)
@@ -1481,41 +1487,48 @@ def commit_track_edit(project, item, track, operation, selection=None, cancelled
         "operation": operation, "selection": list(selection) if selection is not None else None,
         **({"parameter_only": True} if compact else {"audio_path": str(clip)}),
         "sha256": digest, "segments": copy.deepcopy(state["segments"]), "created_at": utc_now()})
-    record = _prepare_delivery(project, record, _project_settings(project), cancelled=cancelled)
     path = _index_path(project)
     key = item_export_key(item)
-    with _source_guard(project, item), _publication_lock(path), _lock(path):
-        store = _raw_index(project, keys={"records": (key,), "bases": (frozen["base_id"],)})
-        if cancelled and cancelled():
-            raise AudioExportCancelled("音轨裁剪已取消")
-        if any(file_token(path) != token for path, token in source_tokens.items()):
-            raise ValueError("音轨底稿或裁剪文件在编辑期间改变，已保留上一版")
-        if item.get("scope") == "land" or item.get("trigger_id"):
-            _check_current_slot(project, item, frozen)
-        validate_track_record(project, frozen, item, cancelled=cancelled, verify_file=False,
-                              _index=store, _verify_source=False)
-        # A concurrent fader move belongs to the same base and survives this trim.
-        latest = store["records"][key]
-        if "gain_db" in latest:
-            record["gain_db"] = latest["gain_db"]
-        settings = _project_settings(project)
-        if not delivery_ready(record, settings):
-            record = _prepare_delivery(project, record, settings, cancelled=cancelled)
-        store["records"][key] = (track_record_storage(project, record)
-            if project_layout(project) == 2 else record)
-        changed = {"records": (key,)}
-        if compact and clip != Path(frozen["base_audio_path"]):
-            from .project_relocation import internal_reference
-            store.setdefault("render_cache", {})[clip.stem] = {"storage": compact_audio.STORAGE_MODE,
-                "cache_key": clip.stem, "path": internal_reference(project, clip),
-                "manifest": internal_reference(project, edit_manifest), "sha256": digest,
-                "manifest_sha256": file_hash(edit_manifest), "size": clip.stat().st_size,
-                "base_sha256": frozen["base_sha256"], "task_id": item["task_id"], "created_at": utc_now()}
-            changed["render_cache"] = (clip.stem,)
-        store["revision"] += 1
-        store["updated_at"] = utc_now()
-        _write_index(project, store, changed=changed)
-    return copy.deepcopy(record)
+    settings = _project_settings(project)
+    while True:
+        record = _prepare_delivery(project, record, settings, cancelled=cancelled)
+        with _source_guard(project, item), _publication_lock(path), _lock(path):
+            store = _raw_index(project, keys={"records": (key,), "bases": (frozen["base_id"],)})
+            if cancelled and cancelled():
+                raise AudioExportCancelled("音轨裁剪已取消")
+            if any((file_token(src) != token if token is not None else file_hash(src) != sources[src])
+                   for src, token in source_tokens.items()):
+                raise ValueError("音轨底稿或裁剪文件在编辑期间改变，已保留上一版")
+            if item.get("scope") == "land" or item.get("trigger_id"):
+                _check_current_slot(project, item, frozen)
+            validate_track_record(project, frozen, item, cancelled=cancelled, verify_file=False,
+                                  _index=store, _verify_source=False)
+            # A concurrent fader move belongs to the same base and survives this trim.
+            latest = store["records"][key]
+            if "gain_db" in latest:
+                record["gain_db"] = latest["gain_db"]
+            settings = _project_settings(project)
+            if record.get("delivery_specification") != delivery_specification(settings, record):
+                # Reuse the rendered edit. Only the new fader/format needs work,
+                # always outside the source, publication and index locks.
+                continue
+            if not delivery_ready(record, settings):
+                raise ValueError("音轨交付文件已改变，未提交裁剪")
+            store["records"][key] = (track_record_storage(project, record)
+                if project_layout(project) == 2 else record)
+            changed = {"records": (key,)}
+            if compact and clip != Path(frozen["base_audio_path"]):
+                from .project_relocation import internal_reference
+                store.setdefault("render_cache", {})[clip.stem] = {"storage": compact_audio.STORAGE_MODE,
+                    "cache_key": clip.stem, "path": internal_reference(project, clip),
+                    "manifest": internal_reference(project, edit_manifest), "sha256": digest,
+                    "manifest_sha256": file_hash(edit_manifest), "size": clip.stat().st_size,
+                    "base_sha256": frozen["base_sha256"], "task_id": item["task_id"], "created_at": utc_now()}
+                changed["render_cache"] = (clip.stem,)
+            store["revision"] += 1
+            store["updated_at"] = utc_now()
+            _write_index(project, store, changed=changed)
+            return copy.deepcopy(record)
 
 
 def _publication_input(path, loader, snapshots):

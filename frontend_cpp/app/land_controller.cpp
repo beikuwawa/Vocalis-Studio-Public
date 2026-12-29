@@ -809,7 +809,8 @@ void LandController::request(const QString& op, const QVariantMap& payload, Repl
     frozen.insert(QStringLiteral("language"), language_);
     if ((operation.startsWith(QLatin1String("air.lyrics."))
          || operation == QLatin1String("air.audio.import")
-         || (operation == QLatin1String("air.audio.edit") && text_of(payload, "operation") != QLatin1String("gain")))
+         || (operation == QLatin1String("air.audio.edit") && text_of(payload, "operation") != QLatin1String("gain")
+             && !payload.contains("expected_text_revision")))
         && !frozen.contains(QStringLiteral("expected_revision")))
       frozen.insert(QStringLiteral("expected_revision"), revision_);
   }
@@ -2295,6 +2296,10 @@ void LandController::selectRow(int row) {
     setError(QStringLiteral("land_selection_pending"), QString());
     return;
   }
+  if (row != selected_row_ && !batch_state_.isEmpty()) {
+    if (batch_adopting_) return;
+    cancelBatchGeneration();
+  }
   if (row < 0 || row >= rows_.count()) {
     if (selected_row_ < 0) return;
     selected_row_ = -1;
@@ -3741,7 +3746,7 @@ void LandController::editAudio(const QString& operation, qreal start_ratio,
   if (!canEditAudio() || !has_session_ || selected_id_.isEmpty() || generating_) return;
   if (operation != QLatin1String("keep") && operation != QLatin1String("remove")
       && operation != QLatin1String("undo") && operation != QLatin1String("redo")
-      && operation != QLatin1String("restore")) {
+      && operation != QLatin1String("restore") && operation != QLatin1String("trim_silence")) {
     return;
   }
   const QString item_id = selected_id_;
@@ -3750,11 +3755,16 @@ void LandController::editAudio(const QString& operation, qreal start_ratio,
                       {QStringLiteral("expected_audio_id"), text_of(audio_identity_, "audio_id")},
                       {QStringLiteral("base_id"), audioBaseId()},
                       {QStringLiteral("edit_revision"), playback_track_.value(QStringLiteral("edit_revision"))}};
+  if (operation == QLatin1String("trim_silence")) {
+    payload.insert("language", language_);
+    payload.insert("track_id", playback_track_.value("track_id"));
+  }
   if (category_ == QLatin1String("air")) {
     payload.insert("expected_text_revision", rows_.itemCopy(selected_row_).text_revision);
     // The clip operation is submitted only after any preceding gain write settles.
     const auto gain = queued_gain_.value(item_id, pending_gain_.value(item_id));
-    payload.insert("expected_gain_db", gain.value("gain_db", saved_gain_db_));
+    if (operation != QLatin1String("trim_silence"))
+      payload.insert("expected_gain_db", gain.value("gain_db", saved_gain_db_));
   }
   if (operation == QLatin1String("keep") || operation == QLatin1String("remove")) {
     if (!(start_ratio >= 0.0 && end_ratio > start_ratio && end_ratio <= 1.0)) return;
@@ -3766,8 +3776,8 @@ void LandController::editAudio(const QString& operation, qreal start_ratio,
   clip_edit_pending_ = true;
   auto submit = [this, item_id, payload] {
     request(QStringLiteral("land.audio.edit"), payload,
-          [this, item_id](bool ok, const QVariantMap& reply, const QString& code,
-                          const QVariantMap& params) {
+          [this, item_id, payload](bool ok, const QVariantMap& reply, const QString& code,
+                                   const QVariantMap& params) {
             audio_busy_ = false;
             clip_edit_pending_ = false;
             if (!ok) {
@@ -3777,8 +3787,20 @@ void LandController::editAudio(const QString& operation, qreal start_ratio,
               return;
             }
             clearError();
+            if (reply.value("unchanged").toBool()) {
+              if (item_id == selected_id_ && audioBaseId() == text_of(payload, "base_id")
+                  && playback_track_.value("edit_revision") == payload.value("edit_revision") && i18n_)
+                audio_detail_ = i18n_->text("land.audio.trim_unchanged");
+              emit audioChanged();
+              resumeTrackWrites(true);
+              return;
+            }
             const auto audio = reply.value(QStringLiteral("audio")).toMap();
-            if (text_of(audio, "item_id") != item_id || item_id != selected_id_) {
+            if (text_of(audio, "item_id") != item_id || item_id != selected_id_
+                || text_of(audio, "audio_id") != text_of(payload, "expected_audio_id")
+                || text_of(audio_identity_, "audio_id") != text_of(payload, "expected_audio_id")
+                || audioBaseId() != text_of(payload, "base_id")
+                || playback_track_.value("edit_revision").toInt() > reply.value("edit_revision").toInt()) {
               emit audioChanged();
               resumeTrackWrites(true);
               return;
@@ -4540,10 +4562,16 @@ void LandController::stopProductionBatch() {
 }
 
 void LandController::startBatchGeneration() {
+  if (!batch_state_.isEmpty()) return;
   if (!inference_ || !inference_->debugReady()) {
     setError(QStringLiteral("service_not_ready"), inference_ ? inference_->synthesisErrorLabel() : QString());
     return;
   }
+  if (!trackGainSettled()) {
+    setError(QStringLiteral("service_busy"), {});
+    return;
+  }
+  if (player_) player_->pause();
   const auto item = rows_.itemCopy(selected_row_);
   const QString batch_id = QUuid::createUuid().toString(QUuid::WithoutBraces);
   batch_state_ = {{QStringLiteral("batch_id"), batch_id}, {QStringLiteral("item_id"), selected_id_},
@@ -4552,12 +4580,22 @@ void LandController::startBatchGeneration() {
                   {QStringLiteral("failed"), 0}, {QStringLiteral("status"), QStringLiteral("starting")}};
   emit batchChanged();
 
-  QVariantMap frozen = category_ == QLatin1String("air") ? item.generationGuard()
-      : QVariantMap{{"item_id", selected_id_}, {"expected_revision", revision_}};
+  auto frozen = item.generationGuard();
+  if (category_ == QLatin1String("land")) {
+    frozen.insert("expected_revision", revision_);
+    frozen.insert("expected_text", draft_base_);
+    frozen.insert("expected_source_speaker_id", item.source_speaker_id);
+  }
+  if (hasGainTrack()) {
+    frozen.insert("expected_track", QVariantList{audioBaseId(), playback_track_.value("edit_revision")});
+    frozen.insert("expected_gain_db", saved_gain_db_);
+  }
   frozen.insert("batch_id", batch_id);
   frozen.insert("count", batch_count_);
   frozen.insert("synthesis", inference_->productionPayload());
-  const auto still_current = [this, batch_id] { return text_of(batch_state_, "batch_id") == batch_id; };
+  const auto still_current = [this, batch_id, target = selected_id_] {
+    return text_of(batch_state_, "batch_id") == batch_id && selected_id_ == target;
+  };
   inference_->saveSynthesisForNavigation(
       [this, frozen, still_current](bool saved, const QString& reason) {
         if (!still_current()) return;
@@ -4585,13 +4623,23 @@ void LandController::startBatchGeneration() {
 void LandController::acceptBatchState(const QVariantMap& state) {
   if (batch_state_.isEmpty() || text_of(state, "batch_id") != text_of(batch_state_, "batch_id")) return;
   const QString status = text_of(state, "status");
+  const QString item = text_of(batch_state_, "item_id");
+  if (text_of(state, "item_id") != item || text_of(state, "language") != language_
+      || text_of(state, "project_id") != client_->openedProjectId()) return;
+  if (category_ == QLatin1String("land")) adoptRevision(state.value("revision"));
   if (status == QLatin1String("adopted")) {
-    const QString item = text_of(batch_state_, "item_id");
     clearBatchGeneration();
-    setAirRowWave(item, {});
-    if (item == selected_id_) clearAudio();
-    completion_refresh_pending_ = true;
-    if (active_) loadPage(false);
+    if (category_ == QLatin1String("land") && state.contains("item")) {
+      undo_available_ = true;
+      acceptCommittedLandTracks({state.value("item")});
+      emit stateChanged();
+    } else {
+      if (category_ == QLatin1String("air")) setAirRowWave(item, {});
+      if (item == selected_id_) {
+        clearAudio();
+        loadAudio();
+      }
+    }
     return;
   }
   if (status == QLatin1String("cancelled")) {
@@ -4599,12 +4647,18 @@ void LandController::acceptBatchState(const QVariantMap& state) {
     return;
   }
   batch_state_ = state;
+  if (!batch_selection_ || batchCandidate(batch_selection_).isEmpty())
+    batch_selection_ = state.value("current_track").toMap().value("number").toInt();
   batch_adopting_ = status == QLatin1String("adopting");
   batch_error_ = text_of(state, "detail");
   emit batchChanged();
 }
 
 QVariantMap LandController::batchCandidate(int number) const {
+  if (number < 0) {
+    const auto current = batch_state_.value("current_track").toMap();
+    return current.value("number").toInt() == number ? current : QVariantMap{};
+  }
   const auto candidates = batch_state_.value(QStringLiteral("candidates")).toList();
   for (const QVariant& value : candidates) {
     const auto candidate = value.toMap();
@@ -4625,7 +4679,7 @@ int LandController::batchPlaying() const {
 
 void LandController::playBatchCandidate(int number) {
   const auto candidate = batchCandidate(number);
-  if (batch_adopting_ || candidate.isEmpty()) return;
+  if (batch_adopting_ || candidate.isEmpty() || text_of(batch_state_, "status") != QLatin1String("ready")) return;
   if (!batch_player_) {
     batch_player_ = new PlaybackController(this);
     connect(batch_player_, &PlaybackController::playingChanged, this, &LandController::batchChanged);
@@ -4643,13 +4697,16 @@ void LandController::playBatchCandidate(int number) {
   }
   if (player_) player_->pause();
   batch_error_.clear();
-  batch_player_->load(QString::number(number), text_of(candidate, "path"),
-                      candidate.value(QStringLiteral("duration_ms")).toInt());
+  // Both preview WAVs already contain their final level. Reuse the audio
+  // thread for PCM playback without applying the track fader a second time.
+  batch_player_->loadGainTrack(QString::number(number), text_of(candidate, "path"),
+                               candidate.value(QStringLiteral("duration_ms")).toInt(), 0.0);
   batch_player_->play();
 }
 
 void LandController::adoptBatchCandidate() {
-  if (batch_adopting_ || text_of(batch_state_, "status") != QLatin1String("ready")
+  if (batch_adopting_ || batch_selection_ <= 0 || selected_id_ != text_of(batch_state_, "item_id")
+      || text_of(batch_state_, "status") != QLatin1String("ready")
       || batchCandidate(batch_selection_).isEmpty()) return;
   if (batch_player_) batch_player_->clear();
   batch_adopting_ = true;
@@ -4657,7 +4714,7 @@ void LandController::adoptBatchCandidate() {
   emit batchChanged();
   const QString batch_id = text_of(batch_state_, "batch_id");
   request(QStringLiteral("land.batch.adopt"),
-      {{QStringLiteral("batch_id"), batch_id}, {QStringLiteral("number"), batch_selection_}},
+      {{"batch_id", batch_id}, {"number", batch_selection_}, {"item_id", selected_id_}, {"language", language_}},
       [this, batch_id](bool ok, const QVariantMap& state, const QString& code, const QVariantMap& params) {
         if (text_of(batch_state_, "batch_id") != batch_id) return;
         if (ok) {

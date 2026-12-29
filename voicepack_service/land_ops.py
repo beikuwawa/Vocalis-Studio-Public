@@ -1028,13 +1028,14 @@ class LandOps:
         default_path = lyrics_directory(project, "user") / f"{name}_{LAND_LYRICS_TEMPLATE}"
         return remembered, str(default_path)
 
-    def _load(self, project, *, lyrics_scope=None, groups=None, audio_slots=None, raw=False, family_id=None):
+    def _load(self, project, *, lyrics_scope=None, groups=None, audio_slots=None, raw=False, family_id=None, config=None):
         from voicepack_backend.land_voicepack import load_land_store, load_land_store_raw
         from voicepack_backend.land_display_groups import display_section, production_groups
 
         try:
             scope = self._lyrics_scope() if lyrics_scope is None else lyrics_scope
-            config = self._require_session()["config"]
+            if config is None:
+                config = self._require_session()["config"]
             default = (config.get("lyrics") or {}).get("default_speaker_id") if scope else None
             names = {s["id"]: s["name"] for s in config["speakers"]} if scope else None
             if raw:
@@ -1694,9 +1695,15 @@ class LandOps:
             raise ProjectOpsError("bad_params", {"field": "expected_revision"})
 
         store = self._initialized_store(project, audio_slots=(item_id,))
-        if expected != _int(store.get("revision")):
-            raise ProjectOpsError("land_revision_stale", {"current": _int(store.get("revision"))})
         row = self._row_or_fail(store, item_id)
+        if batch is not None and "expected_text_revision" in payload:
+            if (payload["expected_text_revision"] != row["text_revision"]
+                    or payload.get("expected_text") != row["text"]
+                    or payload.get("expected_source_speaker_id") != (row.get("source_speaker_id") or "")
+                    or payload.get("expected_audio_id") != (row.get("current_audio") or {}).get("audio_id", "")):
+                raise ProjectOpsError("land_revision_stale", {"current": _int(store.get("revision"))})
+        elif expected != _int(store.get("revision")):
+            raise ProjectOpsError("land_revision_stale", {"current": _int(store.get("revision"))})
         if batch is None and row.get("current_audio") and not confirm:
             # 覆盖前必须显式确认：旧音频会留在历史里，但用户得知道换掉了什么。
             raise ProjectOpsError("land_audio_replace_requires_confirm", {"item_id": item_id})
@@ -1710,6 +1717,7 @@ class LandOps:
         if row.get("source_speaker_id"):
             frozen["source_speaker_id"] = row["source_speaker_id"]
         frozen["replace_current_only"] = True
+        prior = {}
         if row.get("current_audio"):
             from voicepack_backend.audio_tracks import get_locked_track_record
             prior = get_locked_track_record(project, self._audio_item(row)) or {}
@@ -1721,7 +1729,7 @@ class LandOps:
         if batch is not None:
             request = self.flow._slot_request([frozen], "land_context", postprocess_settings=settings,
                                               synthesis=payload.get("synthesis"))
-            return batch.start(self, "land", payload, request, row)
+            return batch.start(self, "land", payload, request, row, prior)
         task_id = self.flow.land_submit([frozen], postprocess_settings=settings,
                                         synthesis=payload.get("synthesis"))
         self._adoption_instance()
@@ -2346,6 +2354,7 @@ class LandOps:
             edit_state = edit_state if isinstance(edit_state, dict) else {}
             result["track"] = {"edit_revision": _int(track.get("edit_revision")),
                                "base_id": str(track.get("base_id") or ""),
+                               "track_id": track["track_id"],
                                "gain_db": track.get("gain_db", 0),
                                "audio_sha256": str(track.get("export_sha256") or ""),
                                "can_undo": bool(edit_state.get("undo")),
@@ -2880,10 +2889,14 @@ class LandOps:
         return nullcontext()
 
     def _edit_row_reader(self, project, payload):
-        project_id = self._require_session()["config"]["project_id"]
+        # The worker must not consult a later project/speaker session.
+        config = self._require_session()["config"]
+        scope = self._lyrics_scope()
+
         def read():
-            store = self._initialized_store(project, audio_slots=(payload["item_id"],))
-            if store.get("project_id") != project_id:
+            store = self._initialized_store(project, audio_slots=(payload["item_id"],),
+                                            config=config, lyrics_scope=scope)
+            if store.get("project_id") != config["project_id"]:
                 raise ProjectOpsError("project_invalid", {"detail": "音轨编辑所属项目已更换"})
             return self._row_or_fail(store, payload["item_id"]), None
         return read
@@ -2906,8 +2919,14 @@ class LandOps:
         selection = payload.get("selection")
         if not isinstance(item_id, str) or not item_id:
             raise ProjectOpsError("bad_params", {"field": "item_id"})
-        if operation not in ("gain", "keep", "remove", "undo", "redo", "restore"):
+        if operation not in ("gain", "keep", "remove", "undo", "redo", "restore", "trim_silence"):
             raise ProjectOpsError("bad_params", {"field": "operation"})
+        if operation == "trim_silence" and (
+                payload.get("project_id") != project_id or payload.get("language") != language
+                or not all(payload.get(k) for k in ("expected_audio_id", "base_id", "track_id"))
+                or type(payload.get("edit_revision")) is not int
+                or category == "air" and type(payload.get("expected_text_revision")) is not int):
+            raise ProjectOpsError("bad_params", {"field": "track"})
         if operation == "gain" and (payload.get("project_id") != project_id
                 or payload.get("language") != language):
             raise ProjectOpsError("land_audio_edit_failed", {"detail": "制作项目或语种已更换，未保存音量"})
@@ -2941,12 +2960,14 @@ class LandOps:
                     track = get_track(project, item)
                     if not track:
                         raise ProjectOpsError("land_audio_edit_not_ready", {"item_id": item_id})
-                    if any(k in payload and track[k] != payload[k] for k in ("base_id", "edit_revision")):
+                    if any(k in payload and track[k] != payload[k] for k in ("base_id", "track_id", "edit_revision")):
                         raise ValueError("当前音轨的底稿或裁剪修订已更换，未保存操作")
-                    if "expected_gain_db" in payload and track.get("gain_db", 0) != payload["expected_gain_db"]:
+                    if operation != "trim_silence" and "expected_gain_db" in payload and track.get("gain_db", 0) != payload["expected_gain_db"]:
                         raise ValueError("当前音轨的增益已更换，未保存操作")
                     frames = _edit_frames(track, selection) if operation in ("keep", "remove") else None
                     record = commit_track_edit(project, item, track, operation, frames)
+                    if operation == "trim_silence" and record["edit_revision"] == track["edit_revision"]:
+                        return ({"unchanged": True, "edit_revision": track["edit_revision"]}, row, item, None, revision)
                     state = record["edit_state"]
                     return ({"edit_revision": record["edit_revision"], "can_undo": bool(state.get("undo")),
                              "can_redo": bool(state.get("redo"))}, row, item, record, revision)
@@ -2959,6 +2980,8 @@ class LandOps:
                           project_path=str(project), language=language, speaker_id=speaker)
             if revision is not None:
                 result["revision"] = revision
+            if result.get("unchanged"):
+                return result
             self._request_audio_states(project.resolve(), [item_id], language)
             if record is not None:
                 if self._coordinator is not None:
@@ -2970,7 +2993,7 @@ class LandOps:
                     with self._edit_context(payload):
                         current = self._require_session()
                         if (self._project_path() == project and current["config"]["project_id"] == project_id
-                                and current["speaker_id"] == speaker):
+                                and current["speaker_id"] == speaker and current["config"].get("language", "zh") == language):
                             result["audio"] = self._audio_projection(project, row, item_id)
                 except ProjectOpsError:
                     pass  # The old project's edit was saved while its view was closed.

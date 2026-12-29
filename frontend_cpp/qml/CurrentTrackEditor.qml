@@ -342,9 +342,15 @@ Rectangle {
                     Flow { id: cropActions; Layout.fillWidth: true; Layout.minimumWidth: 0; spacing: 6
                         RowAction { id: keepAction; objectName: "landEditKeep"; keyHint: editor.compactAirEditor ? "Enter" : ""; label: I18n.language !== "" ? I18n.text("land.audio.edit_keep") : ""; enabled: waveArea.hasSel && editor.controller.canEditAudio; onActivated: { editor.controller.editAudio("keep", waveArea.selLeft, waveArea.selRight); waveArea.hasSel = false } }
                         RowAction { id: removeAction; objectName: "landEditRemove"; keyHint: editor.compactAirEditor ? "Del" : ""; label: I18n.language !== "" ? I18n.text("land.audio.edit_remove") : ""; enabled: waveArea.hasSel && editor.controller.canEditAudio && (!editor.compactAirEditor || waveArea.selLeft > 0 || waveArea.selRight < 1); onActivated: { editor.controller.editAudio("remove", waveArea.selLeft, waveArea.selRight); waveArea.hasSel = false } }
+                        RowAction {
+                            objectName: "landEditTrimSilence"
+                            label: I18n.language !== "" ? I18n.text("land.audio.trim_silence") : ""
+                            enabled: editor.controller.canEditAudio
+                            onActivated: editor.controller.editAudio("trim_silence", 0, 0)
+                        }
                         RowAction { objectName: "landEditReselect"; visible: !editor.compactAirEditor && !editor.controller.toolsWorkflow; label: I18n.language !== "" ? I18n.text("land.audio.clear_selection") : ""; enabled: waveArea.hasSel; onActivated: waveArea.hasSel = false }
                         RowAction { id: undoAction; objectName: "landEditUndo"; keyHint: editor.compactAirEditor ? "Ctrl+Z" : ""; label: I18n.language !== "" ? I18n.text(editor.compactAirEditor ? "air.audio.edit_undo" : "land.audio.edit_undo") : ""; enabled: editor.controller.canUndoEdit && editor.controller.canEditAudio; onActivated: { waveArea.hasSel = false; editor.controller.editAudio("undo", 0, 0) } }
-                        RowAction { objectName: "landEditRedo"; visible: !editor.compactAirEditor || editor.controller.toolsWorkflow; label: I18n.language !== "" ? I18n.text("land.audio.edit_redo") : ""; enabled: editor.controller.canRedoEdit && editor.controller.canEditAudio; onActivated: { waveArea.hasSel = false; editor.controller.editAudio("redo", 0, 0) } }
+                        RowAction { objectName: "landEditRedo"; visible: !editor.compactAirEditor || editor.controller.toolsWorkflow || editor.controller.canRedoEdit; label: I18n.language !== "" ? I18n.text("land.audio.edit_redo") : ""; enabled: editor.controller.canRedoEdit && editor.controller.canEditAudio; onActivated: { waveArea.hasSel = false; editor.controller.editAudio("redo", 0, 0) } }
                         RowAction { objectName: "landEditRestore"; label: I18n.language !== "" ? I18n.text("land.audio.restore") : ""; enabled: editor.controller.canEditAudio;  onActivated: { waveArea.hasSel = false; editor.controller.editAudio("restore", 0, 0) } }
                     }
                     RowLayout {

@@ -474,7 +474,16 @@ class AudioExportCoordinator(QObject):
         row.update(state="ready", _signature=self._signature(item, {}), item=copy.deepcopy(item),
             _cache_stat=self._file_stat(row), locked_track=True)
         row["_base_stat"] = self._file_stat({"audio_path": row.get("base_audio_path", "")})
-        self._latest_jobs[key] = "track:%s:%s" % (row.get("base_id", ""), row.get("edit_revision", ""))
+        # A replacement of this exact audio still owes its terminal event.
+        # Its prior-track CAS will reject a concurrent edit. Stealing its job
+        # here would also suppress cleanup of pending_generated_audio.
+        active = self._arguments.get(self._latest_jobs.get(key), {})
+        replacing = self._authoritative_preparation(active) and any(
+            candidate.get("replace_current_only") and candidate["item_id"] == item["item_id"]
+            and item.get("audio_id") and candidate.get("replace_prior_audio_id") == item["audio_id"]
+            for candidate in active.get("items", ()))
+        if not replacing:
+            self._latest_jobs[key] = "track:%s:%s" % (row.get("base_id", ""), row.get("edit_revision", ""))
         self._preparations[key] = row
         self._deliveries.pop(key, None)
         if notify:

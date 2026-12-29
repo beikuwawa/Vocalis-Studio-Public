@@ -354,6 +354,7 @@ void ServiceClient::start() {
       const auto event = fromJsonValue(env.payload).toMap();
       const auto state = event.value("state").toString();
       const bool changed = (op.endsWith(".audio.changed") && state == "ready" && event.value("has_track").toBool())
+          || (op.endsWith(".batch.changed") && event.value("status").toString() == "adopted")
           || (op.endsWith(".export.done") && event.value("files").toInt() > 0)
           || (op.endsWith(".completion.changed") && ((state == "ready" && event.contains("revision"))
               || (state == "external_updated" && !event.value("updated_ids").toList().isEmpty())));
@@ -1629,7 +1630,7 @@ void ServiceClient::landRequest(const QString& op, const QVariantMap& payload, P
                              cb = std::move(cb)](bool ok, const QVariantMap& result,
                                                 const QString& code, const QVariantMap& params) {
     if (ok && path == opened_path_ && id == openedProjectId() && language == openedLanguage()
-        && (edit || result.value("committed").toBool() || !result.value("undone").toList().isEmpty()))
+        && ((edit && !result.value("unchanged").toBool()) || result.value("committed").toBool() || !result.value("undone").toList().isEmpty()))
       invalidateProduction();
     if (cb) cb(ok, result, code, params);
   });

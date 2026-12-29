@@ -3,8 +3,11 @@
 from __future__ import annotations
 
 import copy
+import logging
+import os
 import random
 import shutil
+import time
 import uuid
 from dataclasses import dataclass, field, replace
 from pathlib import Path
@@ -12,11 +15,14 @@ from threading import Event
 
 from PySide6.QtCore import QObject, QRunnable, QThreadPool, Signal
 
-from voicepack_backend.audio_tracks import get_locked_track_record
+from voicepack_backend.audio_tracks import get_locked_track_record, track_record_is_current
 from voicepack_backend.gsv_task_contract import ACTIVE_STATUSES, TaskStatus
 from voicepack_backend.project_access import project_write_scope
 from voicepack_backend.project_paths import inference_output_directory, processing_path
 from voicepack_service.project_ops import ProjectOpsError
+
+
+CURRENT_TRACK = -1  # 0 is the player's idle value. Generated choices start at 1.
 
 
 @dataclass
@@ -28,6 +34,8 @@ class _Batch:
     seeds: list[int]
     directory: Path
     prior_track: tuple
+    current_track: dict | None = None
+    land_update: dict = field(default_factory=dict)
     tasks: dict[str, int] = field(default_factory=dict)
     failures: dict[int, str] = field(default_factory=dict)
     candidates: list[dict] = field(default_factory=list)
@@ -54,7 +62,8 @@ class _Batch:
             "language": self.language, "item_id": self.item["item_id"], "filename": self.item["filename"],
             "text": self.item["text"], "requested": len(self.seeds), "completed": self.completed,
             "failed": len(self.failures), "status": self.status, "detail": self.detail,
-            "scoring_backend": self.backend, "candidates": [row["public"] for row in self.candidates]}
+            "scoring_backend": self.backend, "candidates": [row["public"] for row in self.candidates],
+            "current_track": self.current_track, **self.land_update}
 
 
 class _Work(QRunnable):
@@ -66,7 +75,7 @@ class _Work(QRunnable):
         try:
             result, error = self.work(), ""
         except Exception as exc:
-            result, error = None, str(exc)
+            result, error = None, str(exc) or type(exc).__name__
         self.done.emit(self.identifier, self.operation, result, error)
 
 
@@ -93,7 +102,7 @@ class ProductionBatchOps(QObject):
             if batch.status not in ("adopting", "adopted"):
                 self._cancel(batch)
 
-    def start(self, owner, scope, payload, request, row):
+    def start(self, owner, scope, payload, request, row, track):
         identifier, count = payload.get("batch_id"), payload.get("count")
         try:
             if uuid.UUID(identifier).hex != identifier.replace("-", "").lower() or len(identifier) not in (32, 36):
@@ -111,19 +120,23 @@ class ProductionBatchOps(QObject):
         current = owner._audio_item(row)
         project = Path(request.project_path).resolve()
         directory = processing_path(project, "cache") / "production-batches" / uuid.UUID(identifier).hex
+        if ((scope == "land" and "expected_track" in payload and payload["expected_track"] !=
+             [track.get("base_id", ""), track.get("edit_revision", 0)])
+                or "expected_gain_db" in payload and payload["expected_gain_db"] != track.get("gain_db", 0)):
+            raise ProjectOpsError("submit_rejected", {"detail": "当前音轨已改变，请重新确认后生成。"})
         batch = _Batch(identifier, owner, scope, request, random.SystemRandom().sample(range(2 ** 32), count),
-                       directory, _track_revision(project, current))
+                       directory, _track_revision(current, track))
         try:
             with project_write_scope(project):
                 directory.mkdir(parents=True, exist_ok=False)
                 self._batches[identifier] = batch
-                try:
+                if current and track_record_is_current(track, current) and track.get("audio_path"):
+                    self._work(batch, "compare", lambda: _snapshot_current(batch, current, track))
+                else:
                     self._submit(batch, 1)
-                except (OSError, ValueError, RuntimeError):
-                    self._batches.pop(identifier)
-                    directory.rmdir()
-                    raise
         except (OSError, ValueError, RuntimeError) as exc:
+            if self._batches.pop(identifier, None) is not None:
+                directory.rmdir()
             raise ProjectOpsError("submit_rejected", {"detail": str(exc)}) from exc
         return self._publish(batch)
 
@@ -143,7 +156,7 @@ class ProductionBatchOps(QObject):
 
     def _record_changed(self, task_id):
         batch = self._batches.get(self._tasks.get(task_id))
-        if batch is None or batch.working:
+        if batch is None or batch.working or batch.status not in ("queued", "running", "cancelling"):
             return
         record = self.manager.get(task_id)
         if (not batch.cancelled.is_set() and not batch.enqueued
@@ -199,6 +212,8 @@ class ProductionBatchOps(QObject):
         batch = self._batches.get(payload.get("batch_id"))
         if batch is None or batch.scope != scope:
             return {"status": "cancelled", "batch_id": payload.get("batch_id")}
+        if batch.status == "adopted":
+            return batch.snapshot()
         if batch.status == "adopting":
             raise ProjectOpsError("submit_rejected", {"detail": "正在导入已选择的音轨。"})
         self._cancel(batch)
@@ -209,37 +224,53 @@ class ProductionBatchOps(QObject):
             return
         batch.cancelled.set()
         batch.candidates = []
+        batch.current_track = None
         batch.status = "cancelling"
         self._publish(batch)
         for task_id in list(batch.tasks):
-            self.manager.cancel(task_id)
+            if self.manager.get(task_id).status in ACTIVE_STATUSES:
+                self.manager.cancel(task_id)
         if batch.identifier in self._batches and not batch.working:
             self._advance(batch)
 
     def adopt(self, scope, payload):
         batch = self._batches.get(payload.get("batch_id"))
         number = payload.get("number")
-        if batch is None or batch.scope != scope or batch.status != "ready" or type(number) is not int:
+        if (batch is None or batch.scope != scope or batch.status != "ready"
+                or type(number) is not int or number <= 0):
             raise ProjectOpsError("bad_params", {"field": "batch_id/number"})
         chosen = next((row for row in batch.candidates if row["public"]["number"] == number), None)
         if chosen is None:
             raise ProjectOpsError("bad_params", {"field": "number"})
+        if (not self._active_target(batch)
+                or payload.get("project_id", batch.request.project_id) != batch.request.project_id
+                or payload.get("language", batch.language) != batch.language
+                or payload.get("item_id", batch.item["item_id"]) != batch.item["item_id"]):
+            raise ProjectOpsError("submit_rejected", {"detail": "项目、说话人或目标槽位已切换，请返回本批候选所属的工作区。"})
+        batch.status, batch.detail, batch.land_update = "adopting", "", {}
+        self._work(batch, "adopt", lambda: _adopt(batch, chosen))
+        return self._publish(batch)
+
+    @staticmethod
+    def _active_target(batch):
         session = batch.owner.project_ops.opened or {}
         config = session.get("config") or {}
         training = getattr(batch.owner._completion_training(), "session", None) or {}
-        if (session.get("path") != batch.request.project_path or config.get("project_id") != batch.request.project_id
-                or config.get("category") != scope or training.get("speaker_id") != batch.request.speaker_id):
-            raise ProjectOpsError("submit_rejected", {"detail": "项目或说话人已切换，请返回本批候选所属的工作区。"})
-        batch.status, batch.detail = "adopting", ""
-        self._work(batch, "adopt", lambda: _adopt(batch, chosen))
-        return self._publish(batch)
+        return (session.get("path") == batch.request.project_path
+                and config.get("project_id") == batch.request.project_id
+                and config.get("category") == batch.scope
+                and training.get("speaker_id") == batch.request.speaker_id)
 
     def _cleanup(self, batch, keep=""):
         if batch.working:
             return
-        task_dirs = [inference_output_directory(self.manager.get(task).request.to_dict(task))
-                     for task in batch.tasks if task != keep]
-        self._work(batch, "cleanup", lambda: _remove_paths(batch.request.project_path, [batch.directory, *task_dirs]))
+        batch.current_track = None
+        paths = [batch.directory]
+        for task in batch.tasks:
+            request = self.manager.get(task).request
+            if task != keep and request.parameters.get("production_candidate_batch") == batch.identifier:
+                paths.append(inference_output_directory(request.to_dict(task)))
+        self._work(batch, "cleanup", lambda: _remove_paths(batch.request.project_path, paths))
 
     def _work_finished(self, identifier, operation, result, error):
         batch = self._batches[identifier]
@@ -258,14 +289,24 @@ class ProductionBatchOps(QObject):
         if batch.cancelled.is_set():
             self._cleanup(batch)
             return
+        if operation == "compare" and not error:
+            batch.current_track = result
+            try:
+                self._submit(batch, 1)
+            except (OSError, ValueError, RuntimeError) as exc:
+                error = str(exc)
+            else:
+                self._publish(batch)
+                return
         if operation == "adopt":
             if error:
-                if self._shutting_down:
+                # The original dialog may have gone away while committing.
+                if self._shutting_down or not self._active_target(batch):
                     self._cancel(batch)
                     return
                 batch.status, batch.detail = "ready", error
             else:
-                batch.status, batch.candidates = "adopted", []
+                batch.status, batch.candidates, batch.current_track = "adopted", [], None
                 batch.owner._request_audio_states(batch.request.project_path, [batch.item["item_id"]],
                                                  batch.language if batch.scope == "air" else "")
                 self._cleanup(batch, keep=result)
@@ -275,7 +316,7 @@ class ProductionBatchOps(QObject):
             self._cleanup(batch)
             return
         else:
-            batch.candidates, failures, batch.backend = result
+            batch.candidates, failures, batch.backend, batch.current_track = result
             batch.failures.update(failures)
             batch.detail = next(iter(batch.failures.values()), "")
             batch.status = "ready" if batch.candidates else "failed"
@@ -286,9 +327,59 @@ class ProductionBatchOps(QObject):
         self.settled.emit()
 
 
-def _track_revision(project, item):
-    track = (get_locked_track_record(project, item) or {}) if item else {}
-    return track.get("track_id", ""), track.get("edit_revision", 0), track.get("gain_db", 0)
+def _track_revision(item, track):
+    # An empty air slot returns None, a land slot an empty mapping.
+    return ((item or {}).get("audio_id", ""), track.get("base_id", ""), track.get("track_id", ""),
+            track.get("edit_revision", 0), track.get("gain_db", 0),
+            track.get("audio_path", ""), track.get("export_sha256", ""))
+
+
+def _snapshot_current(batch, item, track):
+    """Freeze exactly the edited, post-fader preview without publishing a delivery."""
+    from voicepack_backend.audio_io import copy_verified, file_hash, file_token
+    from voicepack_backend.audio_tracks import validate_track_record
+    from voicepack_backend.track_delivery_pcm import _render_samples
+
+    project = batch.request.project_path
+    with project_write_scope(project):
+        source, dest = Path(track["audio_path"]), batch.directory / "current.wav"
+        if not source.is_file():
+            return None
+        validate_track_record(project, track, item, require_current=False, verify_file=False, _verify_source=False)
+        spec = track["clip_specification"]
+        gain = track.get("gain_db", 0)
+        if gain:
+            token = file_token(source)
+            if file_hash(source) != track["export_sha256"]:
+                raise ValueError("比较用剪辑文件已改变，请重新确认音轨。")
+            _render_samples(source, dest, spec, dict(spec, gain_db=gain), batch.cancelled.is_set)
+            if file_token(source) != token or (token is None and file_hash(source) != track["export_sha256"]):
+                raise ValueError("准备试听时音轨文件已改变，请重新确认。")
+        else:
+            copy_verified(source, dest, track["export_sha256"], cancelled=batch.cancelled.is_set)
+        return {"number": CURRENT_TRACK, "path": str(dest), "score": None,
+                "duration_ms": round(spec["frames"] * 1000 / spec["sample_rate"])}
+
+
+def _release_playing_file(action, path, error_info):
+    # Closing the popup queues stopClip on the audio thread. On Windows its
+    # reader can still own this WAV for a short time on first device startup.
+    # Retry only that unlink on the existing cleanup worker, never the tree.
+    error = error_info[1]
+    if action is not os.unlink or not path.lower().endswith(".wav"):
+        raise error
+    for delay in (.02, .05, .1, .2, .4, .8):
+        if getattr(error, "winerror", None) not in (32, 33):
+            break
+        time.sleep(delay)
+        try:
+            action(path)
+            return
+        except FileNotFoundError:
+            return
+        except OSError as exc:
+            error = exc
+    raise error
 
 
 def _remove_paths(project, paths):
@@ -297,7 +388,7 @@ def _remove_paths(project, paths):
         for path in paths:
             try:
                 if path.is_dir():
-                    shutil.rmtree(path)
+                    shutil.rmtree(path, onerror=_release_playing_file)
             except OSError as exc:
                 errors.append(str(exc))
     if errors:
@@ -335,21 +426,25 @@ def _prepare(batch, records):
                         "seed": output["audio"]["parameters"]["seed"], "score": None}})
             except (OSError, ValueError, RuntimeError, KeyError, TypeError) as exc:
                 failures[number] = str(exc)
+        current = dict(batch.current_track) if batch.current_track else None
         if not candidates or batch.cancelled.is_set():
-            return candidates, failures, ""
+            return candidates, failures, "", current
         try:
             from voicepack_backend.speaker_similarity import score_candidates
-            reference = records[0].request.inputs["ref_audio_path"]
-            backend, scores = score_candidates(reference,
-                [(row["public"]["number"], row["public"]["path"]) for row in candidates],
-                cancelled=batch.cancelled.is_set)
+            reference = records[0].request.inputs.get("ref_audio_path")
+            inputs = [(row["public"]["number"], row["public"]["path"]) for row in candidates]
+            if current:
+                inputs.append((CURRENT_TRACK, current["path"]))
+            backend, scores = score_candidates(reference, inputs, cancelled=batch.cancelled.is_set)
         except (ImportError, OSError, ValueError, RuntimeError):
-            return candidates, failures, ""
+            return candidates, failures, "", current
+        if current:
+            current["score"] = scores.get(CURRENT_TRACK)
         for row in candidates:
             row["public"]["score"] = scores.get(row["public"]["number"])
         candidates.sort(key=lambda row: (row["public"]["score"] is None,
              -(row["public"]["score"] or 0), row["public"]["number"]))
-        return candidates, failures, backend
+        return candidates, failures, backend, current
 
 
 def _adopt(batch, choice):
@@ -363,20 +458,38 @@ def _adopt(batch, choice):
     project, request = batch.request.project_path, choice["request"]
     land = batch.scope == "land"
     adopter = land_voicepack.adopt_generated_result if land else adopt_air_generated_result
-    load_store = land_voicepack.load_land_store if land else air_voicepack.load_air_store
     key = batch.item["item_id"]
+
+    def load_slot():
+        store = (land_voicepack.load_land_store_raw(project, slot_keys=(key,)) if land
+                 else air_voicepack.load_air_store(project, language=batch.language, slot_ids=(key,)))
+        return slot(store)
 
     def slot(store):
         return (store["items"] if land else store["languages"][batch.language]["items"])[key]
 
-    with project_write_scope(project), _item_source_guard(project, {"scope": batch.scope, "trigger_id": key}):
-        current = slot(load_store(project))
-        if current.get("pending_generated_audio") or _track_revision(project, batch.owner._audio_item(current)) != batch.prior_track:
-            raise ValueError("此槽位的音轨已更新；候选未覆盖当前音轨。")
+    if (request["parameters"].get("production_candidate_batch") != batch.identifier
+            or batch.tasks.get(request["task_id"]) != choice["public"]["number"]):
+        raise ValueError("候选与生成批次不一致，未替换当前音轨。")
+    with project_write_scope(project):
+        with _item_source_guard(project, {"scope": batch.scope, "trigger_id": key}):
+            current = load_slot()
+            source = batch.owner._audio_item(current)
+            prior = (get_locked_track_record(project, source) or {}) if source else {}
+            if current.get("pending_generated_audio") or _track_revision(source, prior) != batch.prior_track:
+                raise ValueError("此槽位的音轨已更新，请重新生成候选。")
+        if batch.current_track:
+            from voicepack_backend.audio_io import file_hash
+            if file_hash(prior["audio_path"]) != prior["export_sha256"]:
+                raise ValueError("比较期间当前音轨的剪辑文件已改变，请重新生成候选。")
+        # The adopter reserves the frozen lyrics/audio, then sealing rechecks the
+        # prior track + gain under the publication lock. No slot lock across DSP.
         updated = adopter(project, request, choice["result"])
         summary = updated.get("apply_summary", {})
         if key not in summary.get("adopted", []):
-            raise ValueError("生成期间台词或音轨已改变；候选未覆盖当前音轨。")
+            if land:
+                batch.land_update = {"revision": updated["revision"]}
+            raise ValueError("生成期间台词或音轨已改变，请重新生成候选。")
         row = slot(updated)
         item = batch.owner._audio_item(dict(row, current_audio=row["pending_generated_audio"]))
         try:
@@ -387,9 +500,16 @@ def _adopt(batch, choice):
                 raise ValueError(next((entry["error"] for entry in prepared["failures"]), "候选音轨尚未就绪。"))
         except Exception:
             # Preparation diagnostics may fail after the track and slot already committed.
-            current_audio = slot(load_store(project)).get("current_audio") or {}
-            if (current_audio.get("audio_id"), current_audio.get("task_id")) == (item["audio_id"], request["task_id"]):
-                return request["task_id"]
-            finish_generated_candidate(project, item, commit=False)
-            raise
+            current_audio = load_slot().get("current_audio") or {}
+            if (current_audio.get("audio_id"), current_audio.get("task_id")) != (item["audio_id"], request["task_id"]):
+                finish_generated_candidate(project, item, commit=False)
+                raise
+        finally:
+            if land:
+                from voicepack_service.land_ops import _land_audio_update
+                try:
+                    batch.land_update = _land_audio_update(project, key, item["audio_id"])
+                except (OSError, ValueError, KeyError):
+                    # A view read must not turn a committed task into a disposable candidate.
+                    logging.getLogger(__name__).exception("Could not project committed batch slot %s", key)
         return request["task_id"]

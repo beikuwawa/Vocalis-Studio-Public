@@ -302,7 +302,10 @@ def _score(root, features, backend, dlls):
     if cuda:
         options.profile_file_prefix = str(features.parent / "campp-cuda")
     provider = "CUDAExecutionProvider" if cuda else "CPUExecutionProvider"
-    session = ort.InferenceSession(str(root / MODEL), sess_options=options, providers=[provider])
+    # Each clip can have a different duration. Avoid re-benchmarking cuDNN
+    # convolutions for every new frame count in this single comparison.
+    execution = (provider, {"cudnn_conv_algo_search": "DEFAULT"}) if cuda else provider
+    session = ort.InferenceSession(str(root / MODEL), sess_options=options, providers=[execution])
     session.disable_fallback()
     if provider not in session.get_providers():
         raise RuntimeError(f"{provider} did not initialize")
