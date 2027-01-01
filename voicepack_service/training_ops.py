@@ -1116,6 +1116,14 @@ class TrainingOps:
         return {"task_id": new_id, "retry_of": record.task_id,
                 "request_path": str(new_record.request_path)}
 
+    def task_reverify(self, task_id: str) -> dict:
+        record = self._require_session_record(task_id)
+        try:
+            self.task_manager.reverify(record.task_id)
+        except (OSError, ValueError, RuntimeError) as exc:
+            raise ProjectOpsError("submit_rejected", {"detail": str(exc)}) from exc
+        return {"task_id": record.task_id, "request_path": str(record.request_path)}
+
     def task_resume(self, task_id: str, epochs: int | None = None) -> dict:
         record = self._require_session_record(task_id)
         kind = _status_value(record.request.kind)
@@ -1631,6 +1639,7 @@ class TrainingOps:
             "retry_enabled": bool(executable and not multi_synthesis and status in {
                 "failed", "cancelled", "interrupted", "partial", "paused"}),
             "resume_enabled": bool(self.task_manager.can_resume(record.task_id)),
+            "reverify_enabled": bool(self.task_manager.can_reverify(record.task_id)),
         }
 
 

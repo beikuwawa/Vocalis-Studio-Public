@@ -785,6 +785,7 @@ Rectangle {
                     onActivated: tasksPopup.close()
                 }
                 FxButton {
+                    id: retryTaskButton
                     objectName: "trainingRetryButton"
                     anchors.right: dismissTasks.left
                     anchors.rightMargin: 8
@@ -795,6 +796,17 @@ Rectangle {
                     enabled: !Shell.training.busy && !Shell.trainingWorkflowSaving
                     label: page.t("training.retry")
                     onActivated: Shell.training.retrySelected()
+                }
+                FxButton {
+                    objectName: "trainingReverifyButton"
+                    anchors.right: retryTaskButton.visible ? retryTaskButton.left : dismissTasks.left
+                    anchors.rightMargin: 8
+                    anchors.verticalCenter: parent.verticalCenter
+                    compact: true
+                    visible: Shell.training.canReverify
+                    enabled: !Shell.training.busy && !Shell.trainingWorkflowSaving
+                    label: page.t("training.reverify")
+                    onActivated: Shell.training.reverifySelected()
                 }
                 Rectangle {
                     anchors.left: parent.left

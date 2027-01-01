@@ -1114,6 +1114,7 @@ def _dispatch_train(conn, state, envelope):
             payload.get("dataset_id") or None, bool(payload.get("confirm_fp16"))),
         "task.cancel": lambda: ops().task_cancel(str(payload.get("task_id", ""))),
         "task.retry": retry_task,
+        "task.reverify": lambda: ops().task_reverify(str(payload.get("task_id", ""))),
         "task.resume": lambda: ops().task_resume(
             str(payload.get("task_id", "")),
             int(payload["epochs"]) if payload.get("epochs") is not None else None),

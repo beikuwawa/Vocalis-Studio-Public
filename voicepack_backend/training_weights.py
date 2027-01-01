@@ -3,10 +3,99 @@
 import json
 import os
 import shutil
+from stat import S_ISREG
 import tempfile
 from pathlib import Path
 
 from .storage import file_hash, read_json, write_json, utc_now
+
+
+def training_file_stamps(paths):
+    """Fence moves/replacements between the real loader and publication, not a load receipt."""
+    stamps = {}
+    for name in paths:
+        stat = Path(name).stat()
+        if not S_ISREG(stat.st_mode) or not stat.st_size:
+            raise ValueError("训练产物无效或为空：" + str(name))
+        stamps[str(name)] = [stat.st_dev, stat.st_ino, stat.st_size, stat.st_mtime_ns]
+    return stamps
+
+
+def original_training_check(request, task_dir, bundle):
+    """Reopen only a failed native final gate, never resolve a new dataset or profile."""
+    from .bundles import validate_local_training_weights
+    from .configuration import is_lora_version
+    from .preflight import required_dataset_stages
+    from .project_paths import read_project_descriptor, speaker_path, trained_export_directory
+    from .storage import contained_path, dataset_root, model_root
+
+    root, sid, task = Path(request["project_path"]), request["speaker_id"], request["task_id"]
+    kind = request["kind"]
+    if kind not in ("gpt_train", "sovits_train") or not bundle.local_source:
+        raise ValueError("仅可复核原生 GSV 训练任务。")
+    if (read_project_descriptor(root)["project_id"] != request["project_id"]
+            or task_dir != (speaker_path(root, sid, "tasks") / task).resolve()):
+        raise ValueError("复核目标与原项目、说话人或任务不一致。")
+    model = contained_path(root, model_root(request))
+    run = read_json(contained_path(model, model / "run.json"))
+    spec = read_json(contained_path(task_dir, task_dir / "weight_validation.json"))
+    stopped_check = run.get("verification_only") is True and run.get("state") in ("interrupted", "cancelled")
+    if ((run.get("state") != "failed" and not stopped_check)
+            or run.get("cancelled") or run.get("registered") or run.get("validated")
+            or run.get("task_id") != task or run.get("kind") != kind
+            or run.get("request") != request or spec.get("request") != request
+            or spec.get("mode") != "final" or spec.get("native") is not True
+            or Path(spec["output"]) != task_dir / "training_validation.json"
+            or Path(spec["overlay"]).resolve() != bundle.source_root.resolve()
+            or run["source_fingerprint"] != bundle.local_source["source_fingerprint"]
+            or run["backend_bundle_id"] != bundle.bundle_id):
+        raise ValueError("原任务未停在末轮复核，或复核清单与冻结来源不一致。")
+    validate_local_training_weights(request, bundle)
+    dataset_id = request["dataset_id"]
+    dataset = contained_path(root, dataset_root(request, dataset_id))
+    manifest = read_json(contained_path(dataset, dataset / "manifest.json"))
+    if (not dataset_id or run["dataset_id"] != dataset_id or Path(run["dataset_dir"]).resolve() != dataset
+            or any(manifest.get(k) != request[k] for k in ("dataset_id", "project_id", "speaker_id", "gsv_version"))
+            or manifest.get("input_signature") != run["input_signature"]
+            or not all(manifest["stages"][stage].get("validated") for stage in required_dataset_stages(kind))):
+        raise ValueError("原训练数据集与本任务不一致，不能复核。")
+    gpt = kind == "gpt_train"
+    config_path = contained_path(task_dir, task_dir / ("s1.yaml" if gpt else "s2.json"))
+    if gpt:
+        import yaml
+        config = yaml.safe_load(config_path.read_bytes())
+    else:
+        config = read_json(config_path)
+    if config != spec["config"] or int(config["train"]["epochs"]) != request["parameters"]["gpt_epochs" if gpt else "sovits_epochs"]:
+        raise ValueError("原训练配置或总轮数已改变，不能复核。")
+    # The loader uses the private config, while the model registry uses run.json.
+    # These must describe the same frozen bases, including the discriminator.
+    bases = {"pretrained_gpt": config["pretrained_s1"]} if gpt else {"pretrained_g": config["train"]["pretrained_s2G"]}
+    if not gpt and not is_lora_version(request["gsv_version"]):
+        bases["pretrained_d"] = config["train"]["pretrained_s2D"]
+    frozen = request["inputs"].get("local_training_weights")
+    for role, name in bases.items():
+        entries = run.get("base_model_hashes", {}).get(role, [])
+        if (len(entries) != 1 or entries[0]["path"] != name
+                or (frozen and (not frozen.get(name) or frozen[name][2:] != [entries[0]["size"], entries[0]["mtime_ns"]]))):
+            raise ValueError("训练底模登记与冻结配置不一致，不能复核：" + role)
+    exports = contained_path(root, trained_export_directory(request))
+    checkpoints = contained_path(model, model / "checkpoints")
+    suffix = ".ckpt" if gpt else ".pth"
+    for key, directory in (("exports", exports), ("checkpoints", checkpoints)):
+        paths = spec[key]
+        if not paths or len(set(paths)) != len(paths):
+            raise ValueError("原训练产物清单为空或重复：" + key)
+        for name in paths:
+            path = Path(name)
+            if not path.is_absolute() or path.suffix.lower() != suffix or contained_path(directory, path) != path:
+                raise ValueError("原训练产物缺失或路径不属于该任务：" + name)
+    if not gpt:
+        roles = {Path(p).name.split("_", 1)[0] for p in spec["checkpoints"]}
+        required = {"G"} if is_lora_version(request["gsv_version"]) else {"G", "D"}
+        if not required.issubset(roles):
+            raise ValueError("原任务缺少完整的 SoVITS 检查点。")
+    return model, run, spec, config_path
 
 
 def _copy_gsv_weight(source, directory, digest):

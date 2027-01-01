@@ -252,12 +252,9 @@ class FinalEpochGateTests(unittest.TestCase):
                          "overlay": "unused", "evidence_dir": "unused", "exports": ["final-export"],
                          "checkpoints": ["final-checkpoint"]}
         torch = fake_torch()
-        torch.load = lambda path, **kwargs: (
-            {"weight": {"w": FakeTensor(1 if values_match else 2)}, "info": record["info"]}
-            if path == "final-export" else {"state_dict": {"w": FakeTensor(1)}, "model": {"w": FakeTensor(1)}})
-        ckpt = ModuleType("process_ckpt")
-        ckpt.load_sovits_new = lambda path: torch.load(path)
-        with patch.dict(sys.modules, {"torch": torch, "process_ckpt": ckpt}), \
+        record["tensors"] = {"w": FakeTensor(1 if values_match else 2)}
+        checkpoint["tensors"] = {"w": FakeTensor(1)}
+        with patch.dict(sys.modules, {"torch": torch}), \
                 patch("voicepack_backend.training_evidence.validate_epoch_evidence", return_value=evidence), \
                 patch.object(verify_weights, "verify", return_value=[record]), \
                 patch.object(verify_weights, "verify_checkpoints", return_value=[checkpoint]):

@@ -40,7 +40,7 @@ def _optimizer_steps(optimizer):
     return max(steps)
 
 
-def verify(request, config, exports, overlay):
+def verify(request, config, exports, overlay, *, keep_epoch=None):
     sys.path[:0] = [str(Path(overlay) / "GPT_SoVITS"), str(overlay)]
     import torch
     kind = request["kind"]
@@ -57,13 +57,15 @@ def verify(request, config, exports, overlay):
             model.eval()
             records.append({"path": str(path), "epoch": export_epoch(kind, saved["info"]),
                             "info": saved["info"], "finite": True, "verified_loadable": True})
+            if records[-1]["epoch"] == keep_epoch:
+                records[-1]["tensors"] = saved["weight"]
             del model, saved
     else:
-        records = verify_sovits(request, config, exports)
+        records = verify_sovits(request, config, exports, keep_epoch=keep_epoch)
     return records
 
 
-def verify_sovits(request, config, exports):
+def verify_sovits(request, config, exports, *, keep_epoch=None):
     # 探针式导入：本函数只在内置 GSV 运行时里执行，torch 不可用时必须在这里就失败，
     # 而不是等到 module.models 间接导入时抛出一条看不出根因的错误。
     import torch  # noqa: F401
@@ -112,6 +114,8 @@ def verify_sovits(request, config, exports):
         model.eval()
         records.append({"path": str(path), "epoch": export_epoch("sovits_train", saved["info"]),
                         "info": saved["info"], "finite": True, "verified_loadable": True})
+        if records[-1]["epoch"] == keep_epoch:
+            records[-1]["tensors"] = saved["weight"]
         del model, saved
     return records
 
@@ -163,7 +167,7 @@ def verify_base(request, config, paths, overlay):
             "training_executed": False, "records": records}
 
 
-def verify_checkpoints(request, config, checkpoints, overlay):
+def verify_checkpoints(request, config, checkpoints, overlay, *, keep_epoch=None):
     """Reject checkpoints the original broad resume exception would swallow."""
     sys.path[:0] = [str(Path(overlay) / "GPT_SoVITS"), str(overlay)]
     import torch
@@ -181,6 +185,8 @@ def verify_checkpoints(request, config, checkpoints, overlay):
             records.append({"path": str(path), "epoch": int(saved["epoch"]) + 1,
                             "global_step": int(saved["global_step"]),
                             "optimizer_steps": _optimizer_steps(saved["optimizer_states"][0]), "finite": True})
+            if records[-1]["epoch"] == keep_epoch:
+                records[-1]["tensors"] = saved["state_dict"]
             del model, saved
         return records
     from module.models import SynthesizerTrn, SynthesizerTrnV3, MultiPeriodDiscriminator
@@ -215,7 +221,9 @@ def verify_checkpoints(request, config, checkpoints, overlay):
         records.append({"path": str(path), "epoch": int(saved["iteration"]),
                         "role": "d" if path.name.startswith("D_") else "g",
                         "optimizer_steps": _optimizer_steps(optimizer), "finite": True})
-        del model, saved
+        if records[-1]["role"] == "g" and records[-1]["epoch"] == keep_epoch:
+            records[-1]["tensors"] = saved["model"]
+        del model, saved, optimizer
     return records
 
 
@@ -230,8 +238,9 @@ def verify_completion(spec):
     native = bool(spec.get("native") and request["inputs"].get("local_gsv_source"))
     evidence = None if native else validate_epoch_evidence(request, spec["evidence_dir"], target,
                                        int(spec.get("num_devices", 1)), int(spec.get("start_epoch", 1)))
-    exports = verify(request, config, spec["exports"], spec["overlay"])
-    checkpoints = verify_checkpoints(request, config, spec["checkpoints"], spec["overlay"])
+    # Compare the exact tensors just validated, without reopening large checkpoints.
+    exports = verify(request, config, spec["exports"], spec["overlay"], keep_epoch=target)
+    checkpoints = verify_checkpoints(request, config, spec["checkpoints"], spec["overlay"], keep_epoch=target)
     if any(item["epoch"] > target for item in exports + checkpoints):
         raise ValueError("产物包含超出本次目标轮次的文件")
     final_exports = [item for item in exports if item["epoch"] == target]
@@ -243,18 +252,13 @@ def verify_completion(spec):
             raise ValueError("SoVITS G／D 检查点未同时到达末轮")
     primary = next((item for item in final_checkpoints if item.get("role") == "g"), final_checkpoints[0])
     import torch
-    checkpoint = torch.load(primary["path"], **_CHECKPOINT_LOAD)
-    checkpoint_weights = checkpoint["state_dict" if request["kind"] == "gpt_train" else "model"]
-    checkpoint_weights = {name.removeprefix("module."): value for name, value in checkpoint_weights.items()}
-    from process_ckpt import load_sovits_new
+    checkpoint_weights = {name.removeprefix("module."): value for name, value in primary["tensors"].items()}
     for export in final_exports:
-        saved = (torch.load(export["path"], **_CHECKPOINT_LOAD)
-                 if request["kind"] == "gpt_train" else load_sovits_new(export["path"]))
-        for name, value in saved["weight"].items():
+        for name, value in export["tensors"].items():
             if name not in checkpoint_weights or not torch.equal(value, checkpoint_weights[name].half()):
                 raise ValueError("末轮导出与末轮完整检查点的参数不一致：%s" % name)
         if evidence and request["kind"] == "sovits_train":
-            step = int(str(saved["info"]).split("_")[1].removesuffix("iteration"))
+            step = int(str(export["info"]).split("_")[1].removesuffix("iteration"))
             if step != evidence["ranks"][0]["epochs"][-1]["global_step"]:
                 raise ValueError("SoVITS末轮导出 step 与实际训练证据不一致")
     if evidence and request["kind"] == "gpt_train":
@@ -279,18 +283,26 @@ def main():
         stream.reconfigure(encoding="utf-8")
     parser = argparse.ArgumentParser()
     parser.add_argument("--spec", required=True)
+    parser.add_argument("--spec-hash")
     args = parser.parse_args()
     with Path(args.spec).open("r", encoding="utf-8") as handle:
         spec = json.load(handle)
     sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
+    if args.spec_hash:
+        from voicepack_backend.storage import object_hash
+        if object_hash(spec) != args.spec_hash:
+            raise ValueError("复核清单在提交后发生变化")
     from voicepack_backend.portable_runtime import install_dll_directories, isolate_source_imports
     from voicepack_backend.bundles import request_bundle
     bundle = request_bundle(spec["request"])
     isolate_source_imports(bundle.local_source)
     install_dll_directories(bundle.source_root, local_source=bundle.local_source)
     if bundle.local_source:
-        from voicepack_backend.native_gsv_io import protect_gsv_root
+        from voicepack_backend.native_gsv_io import initialize_gsv_i18n, protect_gsv_root
+        if Path(spec["overlay"]).resolve() != bundle.source_root.resolve():
+            raise ValueError("权重复核目录与任务冻结的 GSV 来源不一致")
         protect_gsv_root(bundle.source_root)
+        initialize_gsv_i18n(bundle.source_root)
     if spec.get("mode") == "base":
         result = verify_base(spec["request"], spec["config"], spec["paths"], Path(spec["overlay"]))
         Path(spec["output"]).write_text(json.dumps(result, ensure_ascii=False, indent=2), encoding="utf-8")

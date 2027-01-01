@@ -25,25 +25,12 @@ def _limit_training_loader(loader):
 
 def guard_native_training_children(root, *, single_gpu_training=False):
     """Windows spawns a new interpreter for each native training/data-loader process."""
-    from voicepack_backend.native_gsv_io import protect_gsv_root
+    from voicepack_backend.native_gsv_io import initialize_gsv_i18n, protect_gsv_root
     protect_gsv_root(root)
     if os.name != "nt":
         return
-    root = Path(root)
-    scratch = Path.cwd()
-    if root.drive.casefold() != scratch.drive.casefold():
-        # This import uses relpath(__file__), including in spawned training
-        # processes. Resolve its actual locale directory before restoring cwd.
-        previous_path = sys.path[:]
-        try:
-            sys.path[:0] = [str(root), str(root / "GPT_SoVITS")]
-            os.chdir(root)
-            from tools.i18n import i18n
-            if hasattr(i18n, "I18N_JSON_DIR"):
-                i18n.I18N_JSON_DIR = str(Path(i18n.I18N_JSON_DIR).resolve())
-        finally:
-            sys.path[:] = previous_path
-            os.chdir(scratch)
+    root = Path(root).resolve()
+    initialize_gsv_i18n(root)
     if os.environ.get("MASTER_ADDR") == "localhost":
         os.environ["MASTER_ADDR"] = "127.0.0.1"
     from multiprocessing import spawn

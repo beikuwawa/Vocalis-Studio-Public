@@ -59,6 +59,8 @@ class TrainingWorkspaceTests(unittest.TestCase):
         self.assertTrue(window.open_project(project))
         self.assertIs(window.pages.currentWidget(), window.training)
         self.addCleanup(window.close)
+        self.app.processEvents()  # Run the deferred inventory request for this project.
+        self.assertTrue(self.device_coordinator.requests)
         return window
 
     def test_audio_page_cleanup_failure_keeps_window_open_and_can_retry(self) -> None:

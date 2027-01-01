@@ -5,7 +5,7 @@ from __future__ import annotations
 from voicepack_backend.project_paths import project_descriptor_path
 
 from voicepack_backend.project_paths import speaker_path, project_layout, speaker_resource_roots, owned_generated_path
-from voicepack_backend.project_access import project_writer
+from voicepack_backend.project_access import file_lease, project_write_scope, project_writer
 from voicepack_backend.project_paths import project_record
 import codecs
 import copy
@@ -31,9 +31,12 @@ from PySide6.QtCore import QObject, QProcess, QProcessEnvironment, QStandardPath
 
 from voicepack_backend.gsv_task_contract import ACTIVE_STATUSES, EventKind, TaskEvent, TaskKind, TaskRequest, TaskStatus
 from voicepack_backend.project_store import _atomic_json_write
-from voicepack_backend.storage import training_directory
+from voicepack_backend.storage import exclusive_store_lease, read_json, training_directory
 from voicepack_backend.win_job import WindowsJob
 from voicepack_backend.worker_entries import worker_script
+
+
+_TRAINING = (TaskKind.GPT_TRAIN, TaskKind.SOVITS_TRAIN)
 
 
 class TaskManagerError(ValueError):
@@ -190,6 +193,7 @@ class TaskManager(QObject):
         self._asr_cancel: threading.Event | None = None
         self._asr_worker_message.connect(self._receive_asr_worker_message)
         self._copying_weights = {}
+        self._training_leases = {}
         self._weight_copy_callbacks = {}
         self._gsv_weights_copied.connect(self._finish_gsv_weight_copy)
         self._job: WindowsJob | None = None
@@ -514,6 +518,8 @@ class TaskManager(QObject):
         try:
             record.task_dir.mkdir(parents=True, exist_ok=False)
             created_task_dir = True
+            if request.kind in _TRAINING:
+                self._claim_training(record)
             if frozen_inventory is not None:
                 if frozen_asr_audio is not None:
                     item = frozen_inventory["items"][0]
@@ -554,6 +560,7 @@ class TaskManager(QObject):
             self._save_catalog()
         except (OSError, TypeError, ValueError) as exc:
             self._records.pop(task_id, None)
+            self._release_training(task_id)
             if created_task_dir:
                 # The state.json may already exist even though the catalog write
                 # failed. Leaving it behind makes discovery later report a task
@@ -565,6 +572,71 @@ class TaskManager(QObject):
             QThreadPool.globalInstance().start(_PrepareReferences(
                 self._reference_snapshots, request.to_dict(task_id), reference_capture,
                 task_id, self._references_ready))
+        self._queue.append(task_id)
+        self.record_changed.emit(task_id)
+        self._pump_timer.start(0)
+        return task_id
+
+    def _claim_training(self, record):
+        # Same task-exclusive lease used by manual weight selection. Held
+        # through Job0, never the speaker's shared model index during loading.
+        lease = file_lease(record.task_dir, lock_name=".weight-selection.lock")
+        self._training_leases[record.task_id] = lease.__enter__()
+
+    def _release_training(self, task_id):
+        lease = self._training_leases.pop(task_id, None)
+        if lease is not None:
+            lease.__exit__(None, None, None)
+
+    def can_reverify(self, task_id: str) -> bool:
+        record = self.get(task_id)
+        if (not record or record.request.kind not in _TRAINING or record.pid is not None
+                or task_id in self._copying_weights or task_id in self._training_leases
+                or task_id in self._state_write_retries
+                or not record.request.inputs.get("local_gsv_source")
+                or self._legacy_state_read_only(record)):
+            return False
+        # A cancelled training run is never eligible. An interruption of an
+        # explicit verification-only attempt can be retried without training.
+        failed_final = record.status == TaskStatus.FAILED and record.stage == "verify_weights"
+        previous_check = (record.result_data.get("verification_only") is True and
+                          record.status in (TaskStatus.INTERRUPTED, TaskStatus.FAILED, TaskStatus.CANCELLED))
+        return bool((failed_final or previous_check) and (record.task_dir / "weight_validation.json").is_file())
+
+    def reverify(self, task_id: str) -> str:
+        """Queue just the original final gate. No new request, model directory or training."""
+        record = self._terminal_record(task_id)
+        if self._shutting_down or self._component_operation:
+            raise TaskManagerError("正在退出或更新组件，暂不能复核权重。")
+        if not self.can_reverify(task_id):
+            raise TaskManagerError("仅支持训练已结束、末轮复核未通过且未在另存的任务。")
+        request = record.request
+        with project_write_scope(request.project_path):
+            self._speaker_dir(request)
+            expected = speaker_path(request.project_path, request.speaker_id, "tasks") / task_id
+            if record.task_dir.resolve() != expected.resolve():
+                raise TaskManagerError("复核目录与原任务不一致。")
+            self._claim_training(record)
+            try:
+                saved = read_json(record.state_path)
+                if (saved.get("task_id") != task_id or saved.get("status") != str(record.status)
+                        or saved.get("updated_at") != record.updated_at or saved.get("pid") is not None
+                        or saved.get("stage") != record.stage or saved.get("request") != request.to_dict(task_id)
+                        or read_json(record.request_path) != dict(request.to_dict(task_id), retry_of=record.retry_of)):
+                    raise TaskManagerError("原训练任务已变化，请重新读取任务记录。")
+                if record.result_data.get("reconcile_pending"):
+                    self._reconcile_model_records(record)
+                    if record.result_data.get("reconcile_pending"):
+                        raise TaskManagerError(record.error)
+                queued = replace(record, status=TaskStatus.QUEUED, message="等待复核原任务权重，不重新训练",
+                                 updated_at=_now(), progress=None, error="", outputs=[],
+                                 result_data={"verification_only": True})
+                _atomic_json_write(queued.state_path, queued.to_dict())
+            except BaseException:
+                self._release_training(task_id)
+                raise
+        self._records[task_id] = queued
+        self._resume_cache.pop(task_id, None)
         self._queue.append(task_id)
         self.record_changed.emit(task_id)
         self._pump_timer.start(0)
@@ -736,6 +808,7 @@ class TaskManager(QObject):
             self._queue = deque(item for item in self._queue if item != task_id)
             self._recover_inference_checkpoint(record, outcome="cancelled")
             self._persist_safe(record)
+            self._release_training(task_id)
             self.record_changed.emit(task_id)
             self._pump_timer.start(0)
             self._emit_idle_if_needed()
@@ -812,6 +885,9 @@ class TaskManager(QObject):
             # Descriptors may be saved by editors with a UTF-8 BOM; the project
             # store already accepts utf-8-sig and these reads must agree.
             config = json.loads((project_descriptor_path(request.project_path)).read_text(encoding="utf-8-sig"))
+            if (request.kind in _TRAINING and request.inputs.get("local_gsv_source")
+                    and config.get("project_id") != request.project_id):
+                raise ValueError("项目身份已变化")
             speaker = next(item for item in config["speakers"] if item["id"] == request.speaker_id)
             dataset_dir = (request.project_path / speaker["dataset_path"]).resolve()
             model_dir = (request.project_path / speaker["models_path"]).resolve()
@@ -865,6 +941,20 @@ class TaskManager(QObject):
             return
         if _resolved_key(record.task_dir) != _resolved_key(path.parent):
             raise TaskManagerError("任务目录与索引不一致")
+        # A second client discovering a live run must not interrupt or revoke it.
+        reconcile = (not self._legacy_state_read_only(record)
+                     and (record.status in ACTIVE_STATUSES or record.result_data.get("reconcile_pending")
+                          or self._reconciliation_pending(record)))
+        if record.request.kind in _TRAINING and reconcile:
+            with project_write_scope(record.request.project_path), file_lease(
+                    record.task_dir, lock_name=".weight-selection.lock"):
+                if read_json(path).get("updated_at") != record.updated_at:
+                    raise TaskManagerError("任务在读取期间发生变化，请重新打开任务记录。")
+                self._accept_loaded_record(record, path, reconcile)
+            return
+        self._accept_loaded_record(record, path, reconcile)
+
+    def _accept_loaded_record(self, record, path, reconcile):
         self._records[record.task_id] = record
         if record.status in ACTIVE_STATUSES:
             record.status, record.message = TaskStatus.INTERRUPTED, "上次应用退出时任务尚未结束；未自动重启"
@@ -873,16 +963,12 @@ class TaskManager(QObject):
                 record.message += "；旧应用数据目录仅供读取"
                 self.catalog_errors.append("旧应用目录任务只读，未回写原记录：" + str(path))
                 return
-            self._reconcile_interrupted_record(record)
-            self._persist_safe(record)
-        elif (not self._legacy_state_read_only(record)
-              and (record.result_data.get("reconcile_pending") or self._reconciliation_pending(record))):
+        if reconcile:
             # A previous load may have been unable to revoke an interrupted run
             # (locked index/run.json, read-only share, crash mid-reconcile). Keep
             # retrying on discovery/load until the stale records are gone.
             self._reconcile_interrupted_record(record)
-            if not self._legacy_state_read_only(record):
-                self._persist_safe(record)
+            self._persist_safe(record)
 
     def _reconcile_interrupted_record(self, record: TaskRecord) -> None:
         record.result_data["reconcile_pending"] = True
@@ -1080,6 +1166,12 @@ class TaskManager(QObject):
                     return False
                 self._needs_save.discard(record.task_id)
             record.error = f"保存任务状态失败：{exc}"
+            if (record.request.kind in _TRAINING and record.status == TaskStatus.SUCCEEDED
+                    and record.result_data.get("registered") and record.result_data.get("gsv_weight_copies")):
+                # The verified task and project index were already durably committed.
+                record.message = "项目权重已登记，但本地 GSV 另存回执未能保存"
+                self._needs_save.discard(record.task_id)
+                return False
             if record.status in {TaskStatus.SUCCEEDED, TaskStatus.PARTIAL}:
                 record.status, record.message = TaskStatus.FAILED, "产物生成，但任务状态未能保存"
             if record.task_id == self._active_id:
@@ -1206,7 +1298,10 @@ class TaskManager(QObject):
             self._process = process
             process.setProgram(str(python))
             mode = "utf8=0" if bundle.local_source is not None else "utf8"
-            process.setArguments(["-I", "-B", "-X", mode, "-u", str(self.worker_path.resolve()), "--request", str(record.request_path)])
+            arguments = ["-I", "-B", "-X", mode, "-u", str(self.worker_path.resolve()), "--request", str(record.request_path)]
+            if record.request.kind in _TRAINING and record.result_data.get("verification_only"):
+                arguments.append("--reverify")
+            process.setArguments(arguments)
             process.setWorkingDirectory(str(scratch))
             from voicepack_backend.application_paths import get_app_paths
             environment = QProcessEnvironment()
@@ -1560,9 +1655,15 @@ class TaskManager(QObject):
         if record.status in {TaskStatus.FAILED, TaskStatus.CANCELLED, TaskStatus.PAUSED}:
             self._reconcile_model_records(record)
             self._reconcile_asr_record(record)
-        self.can_resume(record.task_id)
+        if not (record.status == TaskStatus.SUCCEEDED and record.result_data.get("training_files")):
+            self.can_resume(record.task_id)
         terminal_status = record.status
-        if not self._persist_safe(record):
+        if (terminal_status == TaskStatus.SUCCEEDED and record.request.kind in _TRAINING
+                and record.result_data.get("training_files")):
+            persisted = self._register_training(record)
+        else:
+            persisted = self._persist_safe(record)
+        if not persisted:
             retry = self._state_write_retries.get(record.task_id)
             if retry and not retry.get("exhausted"):
                 # A successful inference is not complete until its state is
@@ -1593,6 +1694,7 @@ class TaskManager(QObject):
             self._resident.stop("说话人的模型版本已更改")
         self._finished = None
         self._changed.discard(record.task_id)
+        self._release_training(record.task_id)
         if record.status in {TaskStatus.SUCCEEDED, TaskStatus.FAILED} and record.request.inputs.get("local_gsv_source"):
             from voicepack_backend.local_gsv import LocalGsvStore
             try:
@@ -1608,7 +1710,8 @@ class TaskManager(QObject):
 
     def publish_gsv_weights(self, record, keep_ids=None, *, on_complete=None):
         """Mirror this successful task's retained exports using its frozen source profile."""
-        if not record.request.inputs.get("local_gsv_source"):
+        if (record.status != TaskStatus.SUCCEEDED or not record.result_data.get("validated")
+                or not record.request.inputs.get("local_gsv_source")):
             return
         request = copy.deepcopy(record.request.to_dict(record.task_id))
         policy = request["parameters"].get("weight_save_policy") or {}
@@ -1637,13 +1740,19 @@ class TaskManager(QObject):
 
         def run():
             try:
-                outcomes = copy_retained_gsv_weights(request, records)
+                with project_write_scope(request["project_path"]), file_lease(
+                        record.task_dir, lock_name=".weight-selection.lock"):
+                    outcomes = copy_retained_gsv_weights(request, records)
             except Exception as exc:
                 root = request["inputs"]["local_gsv_source"].get("root", "")
                 outcomes = {row["path"]: {"error": f"{root}：{exc}"} for row in records}
             self._gsv_weights_copied.emit(request["task_id"], outcomes)
 
-        QThreadPool.globalInstance().start(run)
+        if on_complete:
+            # A manual retention callback runs inside the same selection lease.
+            QTimer.singleShot(0, lambda: QThreadPool.globalInstance().start(run))
+        else:
+            QThreadPool.globalInstance().start(run)
         return True
 
     def _finish_gsv_weight_copy(self, task_id, outcomes):
@@ -1670,6 +1779,9 @@ class TaskManager(QObject):
             return "后台未返回经验证的完成结果；退出码为零不代表成功。"
         if not record.outputs:
             return "完成结果未提供产物清单。"
+        if (record.request.kind in _TRAINING and record.request.inputs.get("local_gsv_source")
+                and not record.result_data.get("training_files")):
+            return "未返回原训练产物的加载凭据。"
         if record.request.kind == TaskKind.ASR:
             try:
                 from voicepack_backend.asr import asr_purpose, validate_reference_asr_result
@@ -1834,6 +1946,75 @@ class TaskManager(QObject):
             detail = f"保存ASR中断记录失败：{exc}"
             record.error = f"{record.error}\n{detail}" if record.error else detail
 
+    @contextmanager
+    def _model_documents(self, record):
+        """Serialize the speaker index and its per-task run, in project → store order."""
+        request = record.request
+        with project_write_scope(request.project_path):
+            self._speaker_dir(request)
+            models = speaker_path(request.project_path, request.speaker_id, "models")
+            training = speaker_path(request.project_path, request.speaker_id, "training")
+            directory = training_directory(training / request.gsv_version, record.task_id)
+            index_path, run_path = models / "index.json", directory / "run.json"
+            if (not models.is_relative_to(request.project_path) or not directory.is_relative_to(training)
+                    or not index_path.resolve().is_relative_to(models)
+                    or not run_path.resolve().is_relative_to(directory)):
+                raise TaskManagerError("模型索引或运行记录路径超出私有目录。")
+            with exclusive_store_lease(index_path):
+                index = read_json(index_path) if index_path.is_file() else {"schema_version": 1, "records": []}
+                if not isinstance(index, dict) or not isinstance(index.get("records"), list):
+                    raise TaskManagerError("模型索引格式无效，未覆盖原文件。")
+                run = read_json(run_path) if run_path.is_file() else None
+                if run is not None and (not isinstance(run, dict) or run.get("task_id") != record.task_id):
+                    raise TaskManagerError("模型运行记录归属不一致，未覆盖原文件。")
+                yield index_path, index, run_path, run
+
+    def _register_training(self, record):
+        """Job0 only. Publish the worker's checked records or roll them back before unlock."""
+        from .training_weights import training_file_stamps
+        data, request = record.result_data, record.request
+        try:
+            with self._model_documents(record) as (index_path, index, run_path, run):
+                records = data["model_records"]
+                receipt = data["training_validation"]
+                epoch_key = "gpt_epochs" if request.kind == TaskKind.GPT_TRAIN else "sovits_epochs"
+                if (not run or run.get("request") != dict(request.to_dict(record.task_id), retry_of=record.retry_of)
+                        or Path(data["model_dir"]) != run_path.parent or run["dataset_id"] != data["dataset_id"]
+                        or not records or [row["path"] for row in records] != data["exports"]
+                        or not all(row["task_id"] == record.task_id and row["verified_loadable"] for row in records)
+                        or not receipt.get("validated") or not receipt.get("checkpoint_export_match")
+                        or not receipt.get("finite_weights") or receipt["completed_epochs"] != request.parameters[epoch_key]
+                        or training_file_stamps(record.outputs) != data["training_files"]):
+                    raise TaskManagerError("末轮验证结果、权重或冻结任务已变化，未登记模型。")
+                if any(row.get("task_id") == record.task_id for row in index["records"]):
+                    raise TaskManagerError("本次训练已有模型登记，未重复写入。")
+                finished = dict(run, state="succeeded", completed_at=_now(), validated=True, registered=True,
+                                resumable=True, exports=data["exports"], checkpoints=data["checkpoints"],
+                                model_records=records, training_validation=receipt)
+                for key in ("error", "ended_at", "cancelled"):
+                    finished.pop(key, None)
+                if data.get("elapsed_seconds") is not None:
+                    finished["elapsed_seconds"] = data["elapsed_seconds"]
+                _atomic_json_write(run_path, finished)
+                published = committed = False
+                try:
+                    _atomic_json_write(index_path, dict(index, records=index["records"] + records))
+                    published = True
+                    data["registered"] = True
+                    committed = self._persist_safe(record)
+                    return committed
+                finally:
+                    # Never leave a published model between deferred state writes.
+                    if not committed:
+                        data["registered"] = False
+                        if published:
+                            _atomic_json_write(index_path, index)
+                        _atomic_json_write(run_path, run)
+        except (OSError, ValueError, KeyError, TypeError) as exc:
+            record.status, record.message = TaskStatus.FAILED, "权重复核后登记失败，原文件已保留"
+            record.error = str(exc)
+        return False
+
     def _reconcile_model_records(self, record: TaskRecord) -> None:
         """Revoke only this failed/cancelled run after every writer has exited."""
         if record.request.kind == TaskKind.INFERENCE:
@@ -1849,22 +2030,11 @@ class TaskManager(QObject):
             return
         if record.request.kind not in {TaskKind.SOVITS_TRAIN, TaskKind.GPT_TRAIN}:
             return
+        record.result_data.update(registered=False, validated=False, model_records=[])
+        record.outputs = []
         try:
-            self._speaker_dir(record.request)
-            models_dir = speaker_path(record.request.project_path, record.request.speaker_id, "models")
-            training_dir = speaker_path(record.request.project_path, record.request.speaker_id, "training")
-            model_dir = training_directory(training_dir / record.request.gsv_version, record.task_id)
-            if not models_dir.is_relative_to(record.request.project_path) or not model_dir.is_relative_to(training_dir):
-                raise TaskManagerError("模型运行路径超出当前项目说话人目录。")
-            index_path = models_dir / "index.json"
-            run_path = model_dir / "run.json"
-            if not index_path.resolve().is_relative_to(models_dir) or not run_path.resolve().is_relative_to(model_dir):
-                raise TaskManagerError("模型索引或运行记录路径超出私有目录。")
             changed = False
-            if index_path.is_file():
-                index = json.loads(index_path.read_text(encoding="utf-8"))
-                if not isinstance(index, dict) or not isinstance(index.get("records"), list):
-                    raise TaskManagerError("模型索引格式无效，未覆盖原文件。")
+            with self._model_documents(record) as (index_path, index, run_path, run):
                 original = index["records"]
                 kept = [entry for entry in original if not isinstance(entry, dict)
                         or entry.get("task_id") != record.task_id]
@@ -1872,22 +2042,25 @@ class TaskManager(QObject):
                     index["records"] = kept
                     _atomic_json_write(index_path, index)
                     changed = True
-            if run_path.is_file():
-                run = json.loads(run_path.read_text(encoding="utf-8"))
-                if not isinstance(run, dict) or run.get("task_id") != record.task_id:
-                    raise TaskManagerError("模型运行记录归属不一致，未覆盖原文件。")
-                run.update(state=str(record.status), validated=False, registered=False,
-                           ended_at=_now(), error=record.error or record.message)
-                run["model_records"] = []
-                _atomic_json_write(run_path, run)
-                changed = True
-            record.result_data["registered"] = False
+                if run is not None:
+                    run.update(state=str(record.status), validated=False, registered=False, model_records=[],
+                               ended_at=_now(), error=record.error or record.message)
+                    if record.result_data.get("verification_only"):
+                        run["verification_only"] = True
+                    else:
+                        run.update(cancelled=record.status == TaskStatus.CANCELLED, log_path=str(record.task_dir / "worker.log"))
+                        run.update({k: record.result_data[k] for k in ("model_dir", "checkpoints", "resumable")
+                                    if k in record.result_data})
+                    _atomic_json_write(run_path, run)
+                    changed = True
+            record.result_data.pop("reconcile_pending", None)
             if changed:
                 message = "任务未成功完成，已撤销本任务的模型登记；检查点与产物文件已保留。"
                 with record.log_path.open("a", encoding="utf-8") as handle:
                     handle.write(f"[{_now()}] {message}\n")
                 self.task_event.emit(TaskEvent(EventKind.LOG, record.task_id, message))
         except (OSError, ValueError, TypeError) as exc:
+            record.result_data["reconcile_pending"] = True
             detail = f"撤销本任务模型登记失败：{exc}"
             record.error = f"{record.error}\n{detail}" if record.error else detail
 
@@ -1921,6 +2094,9 @@ class TaskManager(QObject):
                 process.kill()
             process.deleteLater()
         self._close_streams()
+
+        for task_id in list(self._training_leases):
+            self._release_training(task_id)
 
 
 def get_task_manager() -> TaskManager:

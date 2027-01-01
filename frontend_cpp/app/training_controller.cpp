@@ -1083,6 +1083,7 @@ void TrainingController::applyDetail(const QVariantMap& detail) {
   detail_current_file_ = text_of(detail, "current_file");
   detail_retry_ = detail.value(QStringLiteral("retry_enabled")).toBool();
   detail_resume_ = detail.value(QStringLiteral("resume_enabled")).toBool();
+  detail_reverify_ = detail.value(QStringLiteral("reverify_enabled")).toBool();
   QStringList parts;
   const QVariantMap stats = detail.value(QStringLiteral("stats")).toMap();
   for (auto it = stats.constBegin(); it != stats.constEnd(); ++it) {
@@ -1109,6 +1110,7 @@ void TrainingController::clearDetail() {
   detail_log_tail_.clear();
   detail_retry_ = false;
   detail_resume_ = false;
+  detail_reverify_ = false;
   confirm_pending_ = false;
   confirm_text_.clear();
   confirm_action_.clear();
@@ -1154,6 +1156,25 @@ void TrainingController::requestRetry(bool confirm_fp16) {
 void TrainingController::retrySelected() {
   if (!canRetry() || busy_) return;
   requestRetry(false);
+}
+
+void TrainingController::reverifySelected() {
+  const QString task_id = selectedTaskId();
+  if (task_id.isEmpty() || task_id != detail_task_id_ || !canReverify() || busy_) return;
+  detail_reverify_ = false;
+  emit detailChanged();
+  requestTraining(QStringLiteral("task.reverify"), {{QStringLiteral("task_id"), task_id}},
+                  [this, task_id](bool ok, const QVariantMap&, const QString& code,
+                                  const QVariantMap& params) {
+                    if (task_id != selectedTaskId()) return;
+                    if (ok) {
+                      followSubmittedTask(task_id);
+                    } else {
+                      detail_reverify_ = true;
+                      emit detailChanged();
+                      setError(code, params.value(QStringLiteral("detail")).toString());
+                    }
+                  });
 }
 
 void TrainingController::resumeSelected() {

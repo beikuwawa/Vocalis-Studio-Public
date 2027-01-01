@@ -16,6 +16,7 @@ from urllib.parse import urlencode
 import wave
 
 from .resident_inference import InferenceEngine, reference_identity
+from .native_gsv_io import initialize_gsv_i18n, native_import_directory
 
 
 class NativeApiSession(InferenceEngine):
@@ -34,7 +35,6 @@ class NativeApiSession(InferenceEngine):
         if not self.entry.is_file():
             raise FileNotFoundError(str(self.entry))
         sys.dont_write_bytecode = True
-        os.chdir(root)
         sys.path[:0] = [str(root), str(root / "GPT_SoVITS"), str(root / "GPT_SoVITS/eres2net")]
         # Use the TTS class actually imported by this API; external checkpoint
         # guards must apply to the same module instance, including during startup.
@@ -43,7 +43,9 @@ class NativeApiSession(InferenceEngine):
                    and node.module and any(alias.name == "TTS" for alias in node.names)}
         if len(modules) != 1:
             raise ValueError(f"无法确认 {self.entry} 使用的 TTS 模块")
-        self.module = importlib.import_module(modules.pop())
+        with native_import_directory(root):
+            initialize_gsv_i18n(root)
+            self.module = importlib.import_module(modules.pop())
         Path(self.module.__file__).resolve().relative_to(root)
         self.torch = importlib.import_module("torch")
         self.counts["tts_import"] += 1
@@ -72,7 +74,8 @@ class NativeApiSession(InferenceEngine):
         previous = sys.argv
         try:
             sys.argv = [str(self.entry), "-c", str(self.config_path), "-a", "127.0.0.1", "-p", str(self.port)]
-            api = runpy.run_path(str(self.entry), run_name="_vocalis_native_api")
+            with native_import_directory(self.entry.parent):
+                api = runpy.run_path(str(self.entry), run_name="_vocalis_native_api")
         finally:
             sys.argv = previous
         app = api.get("APP")

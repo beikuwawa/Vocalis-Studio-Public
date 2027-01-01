@@ -46,7 +46,10 @@ def main():
         return
     if not args.overlay:
         parser.error("base-model diagnostics require --overlay")
-    overlay = Path(args.overlay)
+    from voicepack_backend.native_gsv_io import initialize_gsv_i18n, protect_gsv_root
+    overlay = Path(args.overlay).resolve()
+    protect_gsv_root(root)
+    initialize_gsv_i18n(overlay)
     sys.path[:0] = [str(overlay / "GPT_SoVITS"), str(overlay)]
     import torch
     torch.set_num_threads(2)

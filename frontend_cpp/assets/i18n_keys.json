@@ -870,6 +870,7 @@
     "training.detail.stats": "统计",
     "training.detail.current": "当前文件",
     "training.retry": "重试",
+    "training.reverify": "仅复核权重",
     "training.resume": "从检查点续训",
     "training.confirm.fp16": "FP16可能因梯度溢出跳过本轮全部优化器操作，导致没有实际参数更新。",
     "training.confirm.historical": "本次重试仍使用原 FP16 参数快照，不会采用当前表单的新精度。",

@@ -34,12 +34,14 @@ class TrainingTaskUITests(unittest.TestCase):
         self.store = ProjectStore(self.root / "recent.json")
         self.project = self.store.create_project(ProjectDraft(category="air", name="UI task fixture",
             parent_dir=self.root / "projects", language="zh", speakers=["A", "B"]), layout_version=1)
-        self.manager = TaskManager(catalog_dir=self.root / "catalog")
+        # Select the test worker at construction, before runtime routing is frozen.
+        self.worker = self.root / "UI live test worker.py"
+        self.manager = TaskManager(catalog_dir=self.root / "catalog",
+                                   runtime_python=Path(sys.executable), worker_path=self.worker)
         # Test only UI integration and persisted queue ownership here; real
         # QProcess/Job Object execution is covered in test_gsv_task_manager.
-        self.pump = patch.object(self.manager, "_pump")
-        self.pump.start()
-        self.addCleanup(self.pump.stop)
+        # The Qt signal is already connected to the original bound method.
+        self.manager._pump_timer.blockSignals(True)
         for module in ("voicepack_ui.training_workspace", "voicepack_ui.main_window"):
             factory = patch(module + ".get_task_manager", return_value=self.manager)
             factory.start()
@@ -50,6 +52,8 @@ class TrainingTaskUITests(unittest.TestCase):
         self.window = self.home.project_window
         self.ui = self.window.training
         self.addCleanup(self.cleanup_windows)
+        self.app.processEvents()  # The initial inventory request is queued by open_project.
+        self.assertTrue(self.device_coordinator.requests)
 
     def cleanup_windows(self):
         self.manager.shutdown()
@@ -86,6 +90,8 @@ class TrainingTaskUITests(unittest.TestCase):
 
     def test_submission_freezes_speaker_and_parameters(self):
         self.ui.version_combo.setCurrentText("v4")
+        self.app.processEvents()
+        self.assertEqual(self.device_coordinator.requests[-1][0], "v4")
         self.ui.experiment_edit.setText("speaker_a_run")
         record = self.submit_queued()
         self.assertIsNotNone(record)
@@ -137,6 +143,8 @@ class TrainingTaskUITests(unittest.TestCase):
 
     def test_resume_uses_current_epoch_goal_and_original_dataset_snapshot(self):
         self.ui.version_combo.setCurrentText("v4")
+        self.app.processEvents()
+        self.assertEqual(self.device_coordinator.requests[-1][0], "v4")
         payload = self.ui._payload("sovits_train")
         request = TaskRequest(TaskKind.SOVITS_TRAIN, payload["project_id"], self.project,
             self.ui._speaker_id, "v4", payload["inputs"], payload["parameters"], dataset_id="frozen-dataset")
@@ -200,11 +208,8 @@ class TrainingTaskUITests(unittest.TestCase):
     def test_live_lightweight_worker_survives_workspace_close_and_speaker_switch(self):
         # A real test-only process exercises the UI lifecycle; it cannot call GSV.
         from tests.test_gsv_task_manager import WORKER_SOURCE, process_alive
-        self.pump.stop()
-        worker = self.root / "UI live test worker.py"
-        worker.write_text(WORKER_SOURCE, encoding="utf-8")
-        self.manager.runtime_python = Path(sys.executable)
-        self.manager.worker_path = worker
+        self.worker.write_text(WORKER_SOURCE, encoding="utf-8")
+        self.manager._pump_timer.blockSignals(False)
         self.manager.cancel_grace_ms = 100
         paths = {name: str(self.root / name) for name in ("started", "child_pid", "child_done", "output")}
         request = TaskRequest(TaskKind.DATASET_1A, self.ui.document["project_id"], self.project,

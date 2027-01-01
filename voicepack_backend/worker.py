@@ -36,7 +36,7 @@ from .configuration import build_training_config, training_entry, is_lora_versio
 from .overlay import make_overlay
 from .worker_entries import worker_script
 from .preflight import inspect_request, sample_signature
-from .storage import (contained_path, dataset_root, file_hash, model_root, new_run_directory, read_json,
+from .storage import (contained_path, dataset_root, file_hash, model_root, new_run_directory, object_hash, read_json,
                       retry_on_transient_handle, utc_now, write_json, write_text_atomic)
 from .validation import validate_dataset, validate_fresh_exports
 from .portable_runtime import install_dll_directories, isolate_source_imports, runtime_locations, runtime_path
@@ -419,6 +419,7 @@ class Worker:
         readers = []
         failed_at = None
         child_failure = None
+        verification_error = ""
         local_source = self.request["inputs"].get("local_gsv_source")
         resume = bool(local_source and epoch_total and self.request.get("resume_from"))
         expected_checkpoints = {Path(p).resolve() for p in self.checkpoint_data()["checkpoints"]} if resume else set()
@@ -472,6 +473,8 @@ class Worker:
                     stream, line = messages.get(timeout=.05)
                     if line:
                         self.log(line, stream)
+                        if stream == "stderr" and self.stage in ("verify_weights", "verify_checkpoint"):
+                            verification_error = line[-1024:]
                         if line.startswith("VOICEWT_INFER_EVENT "):
                             payload = json.loads(line.split(" ", 1)[1])
                             self.stage = payload.get("stage", "inference")
@@ -528,7 +531,7 @@ class Worker:
                                                   fraction, {"epoch": epoch, "total_epochs": epoch_total})
                 except queue.Empty:
                     pass
-                info = self.checkpoint_data()
+                info = self.checkpoint_data() if epoch_total else {}
                 if info.get("checkpoints") != self.last_checkpoints and info.get("resumable"):
                     self.last_checkpoints = info["checkpoints"]
                     self.emit("progress", "已保存可恢复检查点", data=info)
@@ -536,7 +539,8 @@ class Worker:
             if child_failure:
                 raise RuntimeError(child_failure)
             if any(code != 0 for code in codes):
-                raise RuntimeError("GSV子进程失败，退出码：%s；完整日志：%s" % (codes, self.log_path))
+                detail = verification_error + "；" if verification_error else ""
+                raise RuntimeError("%sGSV子进程失败，退出码：%s；完整日志：%s" % (detail, codes, self.log_path))
             if resume:
                 if resume_ack is None:
                     raise ValueError("本地 GSV 未返回恢复指定检查点的回执，未登记本次训练。")
@@ -1013,24 +1017,72 @@ class Worker:
                           resolved["runtime_python"], env, epoch_total=total)
         self.check_cancel()
         exports, checkpoints = validate_fresh_exports(self.model_dir, self.request["kind"], train_start, export_dir=export_dir)
+        spec = {"mode": "final", "request": self.request, "config": config,
+                "exports": exports, "checkpoints": checkpoints, "overlay": str(overlay),
+                "evidence_dir": str(evidence_dir), "start_epoch": self.training_start_epoch,
+                "num_devices": len(resolved["gpu_gpt" if self.request["kind"] == "gpt_train" else "gpu_sovits"].split("-")),
+                "native": native, "output": str(self.task_dir / "training_validation.json")}
+        write_json(self.task_dir / "weight_validation.json", spec)
+        return self._verify_training(resolved, env, spec, config_path, train_start=train_start)
+
+    def _reverify_training(self):
+        from .bundles import request_bundle, request_runtime_identity
+        from .local_gsv import require_local_output_outside
+        from .training_weights import original_training_check
         self.stage = "verify_weights"
-        self.emit("progress", "使用GSV运行环境验证新导出权重可加载性")
-        spec = self.task_dir / "weight_validation.json"
+        state = read_json(self.task_dir / "state.json")
+        # On Windows the venv launcher stays in the job as the interpreter's parent.
+        owner = state.get("pid")
+        venv_child = os.name == "nt" and sys.prefix != sys.base_prefix and owner == os.getppid()
+        if ((owner != os.getpid() and not venv_child) or state["result_data"].get("verification_only") is not True
+                or dict(state["request"], retry_of=state.get("retry_of", "")) != self.request):
+            raise ValueError("复核与当前队列任务不一致。")
+        bundle = request_bundle(self.request)
+        request_runtime_identity(self.request, bundle)
+        if not bundle.local_source or Path(sys.executable).resolve() != bundle.runtime_python.resolve():
+            raise ValueError("复核解释器与原训练的 GSV 来源不一致。")
+        require_local_output_outside(bundle.local_source, self.request["project_path"])
+        isolate_source_imports(bundle.local_source)
+        self.model_dir, run, spec, config_path = original_training_check(self.request, self.task_dir, bundle)
+        self.resolved_device = run["resolved_device"]
+        resolved = dict(gsv_root=bundle.source_root, shared_root=bundle.shared_root,
+                        runtime_python=str(bundle.runtime_python), local_gsv_source=bundle.local_source,
+                        backend_bundle_id=bundle.bundle_id, dataset_id=run["dataset_id"], dataset_dir=run["dataset_dir"])
+        key = "pretrained_gpt" if self.request["kind"] == "gpt_train" else "pretrained_g"
+        resolved[key] = run["base_model_hashes"][key][0]["path"]
+        return self._verify_training(resolved, self.environment(bundle.source_root, resolved), spec, config_path)
+
+    def _verify_training(self, resolved, env, spec, config_path, *, train_start=None):
+        from .training_weights import training_file_stamps
+        self.stage = "verify_weights"
+        self.emit("progress", "使用原任务复核末轮权重与检查点，不重新训练" if train_start is None else
+                  "使用GSV运行环境验证新导出权重可加载性")
+        exports, checkpoints = spec["exports"], spec["checkpoints"]
         verification_path = self.task_dir / "training_validation.json"
-        write_json(spec, {"mode": "final", "request": self.request, "config": config,
-                          "exports": exports, "checkpoints": checkpoints, "overlay": str(overlay),
-                          "evidence_dir": str(evidence_dir), "start_epoch": self.training_start_epoch,
-                          "num_devices": len(resolved["gpu_gpt" if self.request["kind"] == "gpt_train" else "gpu_sovits"].split("-")),
-                          "native": native, "output": str(verification_path)})
-        self.run_children([([str(worker_script("verify_weights")), "--spec", str(spec)], {})],
+        previous = verification_path.stat() if verification_path.exists() else None
+        files = training_file_stamps(exports + checkpoints)
+        self.run_children([([str(worker_script("verify_weights")), "--spec",
+                             str(self.task_dir / "weight_validation.json"), "--spec-hash", object_hash(spec)], {})],
                           resolved["runtime_python"], env)
         self.check_cancel()
+        if previous is not None and os.path.samestat(previous, verification_path.stat()):
+            raise ValueError("末轮复核未写入本次验证回执，未登记模型")
         receipt = read_json(verification_path)
-        if not receipt.get("validated") or receipt.get("completed_epochs") != total:
+        if (not receipt.get("validated") or receipt.get("completed_epochs") != spec["config"]["train"]["epochs"]
+                or not receipt.get("finite_weights") or not receipt.get("checkpoint_export_match")
+                or receipt["final_export"] not in exports or receipt["final_checkpoint"] not in checkpoints):
             raise ValueError("未取得指定末轮的完整训练证据，未登记模型")
-        from .readable_model_exports import name_verified_exports
-        exports, receipt = name_verified_exports(self.request, exports, receipt)
-        write_json(verification_path, receipt)
+        # Only a fresh training run names its exports. Recovery never moves a
+        # user's existing weights. Preserve renamed paths for a storage retry.
+        if train_start is not None:
+            from .readable_model_exports import name_verified_exports
+            named, receipt = name_verified_exports(self.request, exports, receipt)
+            if named != exports:
+                files = {**{new: files[old] for old, new in zip(exports, named)},
+                         **{path: files[path] for path in checkpoints}}
+                exports = named
+                write_json(self.task_dir / "weight_validation.json", dict(spec, exports=exports))
+            write_json(verification_path, receipt)
         records = [{"task_id": self.task_id, "kind": self.request["kind"], "gsv_version": self.request["gsv_version"],
                     "backend_bundle_id": resolved.get("backend_bundle_id", "legacy-20250604"),
                     "speaker_id": self.request["speaker_id"], "project_id": self.request["project_id"],
@@ -1042,17 +1094,11 @@ class Worker:
                     "base_model": resolved["pretrained_g"] if self.request["kind"] == "sovits_train" else resolved["pretrained_gpt"]}
                    for path in exports]
         self.check_cancel()
-        index_path = speaker_path(self.request["project_path"], self.request["speaker_id"], "models") / "index.json"
-        index = read_json(index_path) if index_path.is_file() else {"schema_version": 1, "records": []}
-        index["records"].extend(records)
-        write_json(index_path, index)
-        run.update(state="succeeded", completed_at=utc_now(), exports=exports, checkpoints=checkpoints,
-                   model_records=records, resumable=True, validated=True,
-                   training_validation=receipt, elapsed_seconds=time.time() - train_start)
-        write_json(self.model_dir / "run.json", run)
+        # Only the job owner may publish, after all children exit and cancel is ruled out.
         return {"validated": True, "outputs": exports + checkpoints, "exports": exports,
                 "checkpoints": checkpoints, "model_records": records, "model_dir": str(self.model_dir),
-                "dataset_id": resolved["dataset_id"], "dataset_dir": str(directory), "resumable": True,
+                "dataset_id": resolved["dataset_id"], "dataset_dir": str(resolved["dataset_dir"]), "resumable": True,
+                "training_files": files, "elapsed_seconds": time.time() - train_start if train_start else None,
                 "config_path": str(config_path), "training_validation": receipt,
                 "final_export": receipt["final_export"], "final_checkpoint": receipt["final_checkpoint"],
                 "completed_epochs": receipt["completed_epochs"], "resolved_device": self.resolved_device,
@@ -1094,18 +1140,27 @@ class Worker:
         return result
 
     @project_writer('self', 'request.project_path')
-    def execute(self):
+    def execute(self, *, reverify=False):
         self.wait_start()
         self.task_dir.mkdir(parents=True, exist_ok=True)
         (self.task_dir / "scratch").mkdir(exist_ok=True)
         self.log_handle = self.log_path.open("a", encoding="utf-8")
         message = "ASR 后台任务已开始" if self.request["kind"] == "asr" else "GSV后台任务已开始"
+        if reverify:
+            self.stage = "verify_weights"
+            message = "开始独立复核原训练权重"
         self.emit("started", message, data={"log_path": str(self.log_path)})
         if self.request.get("relocation", {}).get("references"):
             self.stage = "tool_relocation_validation"
             self.emit("progress", "验证已迁移工具文件的实际SHA-256与冻结模型引用")
         validate_request_relocation(self.request)
         self.check_cancel()
+        if reverify:
+            result = self._reverify_training()
+            self.check_cancel()
+            write_json(self.task_dir / "result.json", result)
+            self.emit("result", "原任务末轮权重与检查点复核通过", 1., result)
+            return
         check = inspect_request(self.request, decode=True)
         if not check["ok"]:
             if self.request.get("kind") == "inference" and check.get("error_category") == "input":
@@ -1248,15 +1303,6 @@ class Worker:
                 write_json(metadata_path, metadata)
                 data.update(metadata_path=str(metadata_path), manifest_path=str(metadata_path),
                             stats=metadata.get("stats", {}))
-        if self.model_dir and (self.model_dir / "run.json").is_file():
-            index_path = speaker_path(self.request["project_path"], self.request["speaker_id"], "models") / "index.json"
-            if index_path.is_file():
-                index = read_json(index_path)
-                index["records"] = [record for record in index.get("records", []) if record.get("task_id") != self.task_id]
-                write_json(index_path, index)
-            run = read_json(self.model_dir / "run.json")
-            run.update(state="cancelled" if cancelled else "failed", error=str(exc), ended_at=utc_now(), **data)
-            write_json(self.model_dir / "run.json", run)
         self.emit("error", str(exc), data=data)
         if self.log_handle:
             self.log_handle.write(traceback.format_exc())
@@ -1270,6 +1316,7 @@ def main():
     mode = parser.add_mutually_exclusive_group(required=True)
     mode.add_argument("--request")
     mode.add_argument("--session")
+    parser.add_argument("--reverify", action="store_true")
     args = parser.parse_args()
     if args.session:
         from .resident_worker import run_session
@@ -1282,7 +1329,7 @@ def main():
                          ensure_ascii=False), flush=True)
         return 1
     try:
-        worker.execute()
+        worker.execute(reverify=args.reverify)
     except BaseException as exc:
         worker.failure(exc)
         return 2 if isinstance(exc, Cancelled) else 1

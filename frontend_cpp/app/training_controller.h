@@ -212,6 +212,7 @@ class TrainingController : public QObject {
   Q_PROPERTY(QStringList detailLogTail READ detailLogTail NOTIFY detailChanged)
   Q_PROPERTY(bool canRetry READ canRetry NOTIFY detailChanged)
   Q_PROPERTY(bool canResume READ canResume NOTIFY detailChanged)
+  Q_PROPERTY(bool canReverify READ canReverify NOTIFY detailChanged)
   Q_PROPERTY(bool confirmRequired READ confirmRequired NOTIFY detailChanged)
   Q_PROPERTY(QString confirmText READ confirmText NOTIFY detailChanged)
 
@@ -319,6 +320,7 @@ class TrainingController : public QObject {
   QStringList detailLogTail() const { return detail_log_tail_; }
   bool canRetry() const { return detail_retry_; }
   bool canResume() const { return detail_resume_; }
+  bool canReverify() const { return detail_reverify_; }
   bool confirmRequired() const { return confirm_pending_; }
   QString confirmText() const { return confirm_text_; }
   QString errorLabel() const;
@@ -361,6 +363,7 @@ class TrainingController : public QObject {
   Q_INVOKABLE void cancelSelected();
   Q_INVOKABLE void retrySelected();
   Q_INVOKABLE void resumeSelected();
+  Q_INVOKABLE void reverifySelected();
   Q_INVOKABLE void acceptConfirm();
   Q_INVOKABLE void dismissConfirm();
   Q_INVOKABLE void retrySpeakerRead();
@@ -511,6 +514,7 @@ class TrainingController : public QObject {
   QStringList detail_log_tail_;
   bool detail_retry_ = false;
   bool detail_resume_ = false;
+  bool detail_reverify_ = false;
   bool confirm_pending_ = false;
   QString confirm_text_;
   QString confirm_action_;  // retry | submit：确认后重发的动作

@@ -1,0 +1,16 @@
+<!doctype html>
+<html lang="zh-CN">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Vocalis Studio ver 1 · 测试构建 132</title>
+<main>
+<h1>Vocalis Studio ver 1 · 测试构建 132</h1>
+<ul>
+  <li>修复 GPT-SoVITS 与项目分盘时，部分训练任务在加载语言资源、复核权重时失败的问题。</li>
+  <li>如果 GPT 或 SoVITS 已写出末轮产物，只有权重复核失败，可在原项目的「任务状态与日志」选中失败任务，点「仅复核权重」。无需重训。</li>
+  <li>请保留原 GSV 环境、任务、数据集、导出权重和完整检查点。程序将校验原始产物，通过后才登记模型。训练中途取消、未到末轮或缺少材料时不能补记成功。</li>
+</ul>
+<p>请先关闭旧版，再将新 EXE 放在原程序所在目录运行。保留现有的 user_data、项目和外部组件。</p>
+<p><a href="https://github.com/beikuwawa/Vocalis-Studio-Public/releases/tag/v1-build.132">查看 Windows x64 测试版下载及校验信息</a></p>
+</main>
+</html>
